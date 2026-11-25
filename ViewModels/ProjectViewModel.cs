@@ -13,6 +13,12 @@ public sealed class ProjectViewModel(FileService fileService, ProjectService pro
         return CurrentProject;
     }
 
+    public Project OpenWorkspace(string directoryPath)
+    {
+        CurrentProject = projectService.OpenWorkspace(directoryPath);
+        return CurrentProject;
+    }
+
     public CodeFile CreateFile(string parentDirectory, string name)
     {
         var file = fileService.CreateFile(parentDirectory, name);

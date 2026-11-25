@@ -9,6 +9,8 @@ public sealed class GitService
 
     public GitService(string workingDirectory) => this.workingDirectory = Path.GetFullPath(workingDirectory);
 
+    public string WorkingDirectory => workingDirectory;
+
     public async Task<GitStatusSnapshot> GetStatusAsync(CancellationToken cancellationToken = default)
     {
         var branch = (await RunAsync(["branch", "--show-current"], cancellationToken)).StdOut.Trim();
@@ -16,6 +18,40 @@ public sealed class GitService
         if (result.ExitCode != 0) throw new InvalidOperationException(result.StdErr.Trim());
         var files = result.StdOut.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries).Select(ParseStatusLine).ToList();
         return new GitStatusSnapshot(string.IsNullOrWhiteSpace(branch) ? "(sans branche)" : branch, files);
+    }
+
+    /// <summary>
+    /// Retourne les fichiers qui empêchent actuellement un merge/rebase de se
+    /// terminer. La commande Git reste la source de vérité, y compris pour les
+    /// conflits supprimés/modifiés et ajoutés/ajoutés.
+    /// </summary>
+    public async Task<IReadOnlyList<GitConflict>> GetConflictsAsync(CancellationToken cancellationToken = default)
+    {
+        var status = await GetStatusAsync(cancellationToken);
+        return status.Files
+            .Where(file => file.IsConflict)
+            .Select(file => new GitConflict(file.Path, file.IndexStatus, file.WorkTreeStatus))
+            .ToArray();
+    }
+
+    /// <summary>
+    /// Applique une résolution explicite à un chemin en conflit. Les choix
+    /// ours/theirs remplacent le fichier avec la version Git correspondante,
+    /// puis l'indexation finalise la résolution.
+    /// </summary>
+    public Task ResolveConflictAsync(string path, GitConflictResolution resolution, CancellationToken ct = default)
+    {
+        ValidateRepositoryPath(path);
+        var normalized = path.Trim();
+        return resolution switch
+        {
+            GitConflictResolution.Ours => RunCheckedAsync(["checkout", "--ours", "--", normalized], ct)
+                .ContinueWith(_ => RunCheckedAsync(["add", "--", normalized], ct), ct, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default).Unwrap(),
+            GitConflictResolution.Theirs => RunCheckedAsync(["checkout", "--theirs", "--", normalized], ct)
+                .ContinueWith(_ => RunCheckedAsync(["add", "--", normalized], ct), ct, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default).Unwrap(),
+            GitConflictResolution.MarkResolved => RunCheckedAsync(["add", "--", normalized], ct),
+            _ => throw new ArgumentOutOfRangeException(nameof(resolution))
+        };
     }
 
     public Task StageAsync(IEnumerable<string> paths, CancellationToken ct = default) => RunCheckedAsync(["add", "--", .. paths], ct);
@@ -138,6 +174,13 @@ public sealed class GitService
             name.Any(character => char.IsControl(character) || char.IsWhiteSpace(character) ||
                 character is '~' or '^' or ':' or '?' or '*' or '[' or '\\'))
             throw new ArgumentException("Nom de branche Git invalide.", nameof(name));
+    }
+
+    private void ValidateRepositoryPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || Path.IsPathRooted(path) || path.Contains('\0') ||
+            path.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries).Any(part => part == ".."))
+            throw new ArgumentException("Chemin Git invalide.", nameof(path));
     }
 
     private sealed record ProcessResult(int ExitCode, string StdOut, string StdErr);

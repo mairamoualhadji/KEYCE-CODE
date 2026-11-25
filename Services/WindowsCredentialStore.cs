@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 
 namespace KeyceCode.Services;
@@ -22,8 +23,15 @@ public sealed class WindowsCredentialStore : ISecretStore
             var credential = Marshal.PtrToStructure<NativeCredential>(pointer);
             if (credential.CredentialBlob == IntPtr.Zero || credential.CredentialBlobSize == 0) return null;
             var bytes = new byte[credential.CredentialBlobSize];
-            Marshal.Copy(credential.CredentialBlob, bytes, 0, bytes.Length);
-            return System.Text.Encoding.Unicode.GetString(bytes).TrimEnd('\0');
+            try
+            {
+                Marshal.Copy(credential.CredentialBlob, bytes, 0, bytes.Length);
+                return System.Text.Encoding.Unicode.GetString(bytes).TrimEnd('\0');
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(bytes);
+            }
         }
         finally { CredFree(pointer); }
     }
@@ -54,6 +62,7 @@ public sealed class WindowsCredentialStore : ISecretStore
         {
             Marshal.FreeCoTaskMem(targetPointer);
             Marshal.FreeCoTaskMem(userPointer);
+            CryptographicOperations.ZeroMemory(bytes);
             Marshal.FreeCoTaskMem(blobPointer);
         }
     }

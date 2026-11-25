@@ -25,6 +25,29 @@ public sealed class ToolDetectionServiceTests
     }
 
     [Fact]
+    public void UsesAnExplicitToolPathOutsidePath()
+    {
+        var detected = new ToolDetectionService().Inspect("dotnet");
+        Assert.True(detected.IsAvailable, detected.Message);
+        Assert.NotNull(detected.ResolvedPath);
+
+        const string variable = "KEYCE_DOTNET_PATH";
+        var previous = Environment.GetEnvironmentVariable(variable);
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, detected.ResolvedPath);
+            var configured = new ToolDetectionService().Inspect("dotnet");
+
+            Assert.True(configured.IsAvailable, configured.Message);
+            Assert.Equal(detected.ResolvedPath, configured.ResolvedPath);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, previous);
+        }
+    }
+
+    [Fact]
     public void NativeLanguageRequiresItsCompilerInsteadOfOnlyCmd()
     {
         var command = new LanguageRunnerService().Resolve(Path.Combine(Path.GetTempPath(), "demo.cpp"));
@@ -34,5 +57,37 @@ public sealed class ToolDetectionServiceTests
         Assert.Contains(command.RequiredTools!, tool =>
             tool.Equals("g++", StringComparison.OrdinalIgnoreCase)
             || tool.EndsWith("vcvars64.bat", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void GoVersionProbeUsesGoVersionSubcommand()
+    {
+        var go = new ToolDetectionService().Inspect("go");
+
+        Assert.True(go.IsAvailable, go.Message);
+        Assert.NotNull(go.Version);
+        Assert.StartsWith("go version", go.Version, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void SupportsNormalizedEnvironmentOverrideKeyForPlusPlusTools()
+    {
+        var detected = new ToolDetectionService().Inspect("dotnet");
+        Assert.True(detected.IsAvailable);
+
+        const string variable = "KEYCE_GPP_PATH";
+        var previous = Environment.GetEnvironmentVariable(variable);
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, detected.ResolvedPath);
+            var configured = new ToolDetectionService().Inspect("g++");
+
+            Assert.True(configured.IsAvailable);
+            Assert.Equal(detected.ResolvedPath, configured.ResolvedPath);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, previous);
+        }
     }
 }

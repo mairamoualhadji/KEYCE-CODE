@@ -18,7 +18,7 @@ public sealed class TerminalService : IDisposable
     private static readonly Regex DriveRegex = new(@"^[A-Za-z]:$");
 
     private volatile bool _busy;
-    private InteractiveShellSession? _current;
+    private IShellSession? _current;
     private string _shellProfile = "cmd";
 
     public TerminalService(string? initialDirectory = null)
@@ -31,6 +31,12 @@ public sealed class TerminalService : IDisposable
     public string WorkingDirectory { get; private set; }
 
     public IReadOnlyList<string> ShellProfiles { get; } = ["cmd", "PowerShell"];
+
+    /// <summary>
+    /// Indique le moteur utilisé par la session courante. ConPTY est privilégié
+    /// sur Windows 10 1809+ et le moteur redirigé reste disponible en repli.
+    /// </summary>
+    public string BackendName => _current is ConPtyShellSession ? "ConPTY" : "Redirection standard";
 
     public string ShellProfile
     {
@@ -109,7 +115,7 @@ public sealed class TerminalService : IDisposable
         _current = null;
     }
 
-    private InteractiveShellSession EnsureShell()
+    private IShellSession EnsureShell()
     {
         if (_current is { IsRunning: true }) return _current;
         _current?.Dispose();
@@ -118,7 +124,28 @@ public sealed class TerminalService : IDisposable
             ? "pwsh.exe"
             : (Environment.GetEnvironmentVariable("ComSpec") ?? Path.Combine(Environment.SystemDirectory, "cmd.exe"));
         var arguments = powerShell ? "-NoLogo -NoProfile" : "/d /q /v:on";
-        var session = new InteractiveShellSession(executable, arguments, WorkingDirectory, powerShell);
+        IShellSession session;
+        // L'activation est explicite tant que le parcours ConPTY n'a pas été
+        // validé sur chaque version Windows supportée. Le moteur standard reste
+        // le repli sûr ; KEYCE_ENABLE_CONPTY=1 permet la recette ConPTY réelle.
+        if (ConPtyShellSession.IsSupported &&
+            string.Equals(Environment.GetEnvironmentVariable("KEYCE_ENABLE_CONPTY"), "1", StringComparison.Ordinal) &&
+            !string.Equals(Environment.GetEnvironmentVariable("KEYCE_DISABLE_CONPTY"), "1", StringComparison.Ordinal))
+        {
+            try
+            {
+                session = new ConPtyShellSession(executable, arguments, WorkingDirectory, powerShell);
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or Win32Exception or IOException)
+            {
+                OutputReceived?.Invoke("ConPTY indisponible, repli vers la redirection standard : " + ex.Message + "\n", OutputKind.Info);
+                session = new InteractiveShellSession(executable, arguments, WorkingDirectory, powerShell);
+            }
+        }
+        else
+        {
+            session = new InteractiveShellSession(executable, arguments, WorkingDirectory, powerShell);
+        }
         session.OutputReceived += (text, kind) => OutputReceived?.Invoke(text, kind);
         _current = session;
         return session;

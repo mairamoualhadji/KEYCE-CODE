@@ -14,6 +14,7 @@ public sealed class Form1 : Form
     private readonly TabControl tabs = new() { Dock = DockStyle.Fill, Appearance = TabAppearance.Normal, DrawMode = TabDrawMode.OwnerDrawFixed };
     private readonly ExplorerView explorer = new(new ProjectViewModel(new FileService(), new ProjectService()));
     private readonly SourceControlView sourceControl = new();
+    private readonly SearchView searchView = new();
     private readonly FileService fileService = new();
     private readonly SettingsService settingsService = new();
     private readonly System.Windows.Forms.Timer autoSaveTimer = new();
@@ -31,14 +32,19 @@ public sealed class Form1 : Form
     private readonly TextSearchService textSearchService = new();
     private readonly AiAgentService aiAgentService;
     private readonly LanguageRunnerService languageRunnerService = new();
+    private readonly ToolRegistryService toolRegistryService = new();
+    private readonly WorkspaceProfileService workspaceProfileService = new();
+    private readonly WorkspaceTaskService workspaceTaskService = new();
     private readonly PreviewService previewService = new();
     private readonly ScriptRunnerService scriptRunnerService = new();
     private readonly TestService testService = new();
     private readonly DebuggerService debuggerService = new();
     private readonly ExtensionService extensionService = new();
+    private readonly CommandRegistryService commandRegistry = new();
     private readonly GitHubAccountService githubAccountService = new();
     private readonly LiveDiagnosticsCoordinator liveDiagnosticsCoordinator = new();
     private readonly List<DebugBreakpoint> debugBreakpoints = new();
+    private readonly HashSet<TabPage> pinnedTabs = new();
     private GitService? gitService;
     private readonly List<(int Start, int End, int Line, int Column)> diagnosticRanges = new();
     private readonly List<(int Start, int End, string FilePath, int Line, int Column)> searchRanges = new();
@@ -59,8 +65,19 @@ public sealed class Form1 : Form
     private ContextMenuStrip? tabContextMenu;
     private int contextTabIndex = -1;
     private StatusStrip? statusStrip;
+    private SplitContainer? mainSplit;
+    private SplitContainer? editorOutputSplit;
+    private Panel? activityBar;
+    private readonly Dictionary<string, Button> activityButtons = new(StringComparer.Ordinal);
+    private ToolStripStatusLabel? workspaceStatus;
+    private ToolStripStatusLabel? languageStatus;
     private readonly RichTextBox output = new() { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.FromArgb(20, 22, 27), ForeColor = Color.Gainsboro, BorderStyle = BorderStyle.None, Font = new Font("Cascadia Mono", 10) };
     private Label? outputHeader;
+    private Panel? outputInputBar;
+    private TextBox? outputInputBox;
+    private Button? outputSendButton;
+    private Button? outputStopButton;
+    private Button? outputClearButton;
     private readonly ToolStripStatusLabel status = new("Prêt") { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
     private readonly ToolStripStatusLabel cursorStatus = new("Ln 1, Col 1") { TextAlign = ContentAlignment.MiddleRight };
     private string? workspace;
@@ -77,11 +94,14 @@ public sealed class Form1 : Form
         Text = "KEYCE CODE"; Width = 1280; Height = 800; MinimumSize = new Size(900, 600);
         BackColor = Color.FromArgb(37, 40, 48); ForeColor = Color.Gainsboro; StartPosition = FormStartPosition.CenterScreen;
         BuildLayout();
+        Shown += (_, _) => RestoreWorkbenchLayout();
         RestoreSession();
         if (settingsService.LastLoadWarning is { } warning)
             status.Text = warning;
         output.MouseDoubleClick += Output_MouseDoubleClick;
         outputViewModel.DiagnosticActivated += OpenDiagnostic;
+        outputViewModel.DiagnosticsUpdated += ApplyBuildDiagnostics;
+        terminalViewModel.DiagnosticActivated += OpenDiagnostic;
         debuggerService.OutputReceived += DebuggerOutputReceived;
         debuggerService.SnapshotUpdated += DebuggerSnapshotUpdated;
         FormClosing += OnFormClosing;
@@ -130,6 +150,8 @@ public sealed class Form1 : Form
         Add(viewMenu, "Palette de commandes…", (_, _) => ShowCommandPalette(), Keys.Control | Keys.Shift | Keys.P);
         Add(viewMenu, "Thème sombre", (_, _) => SetTheme("Dark"));
         Add(viewMenu, "Thème clair", (_, _) => SetTheme("Light"));
+        Add(viewMenu, "Afficher/masquer la barre latérale", (_, _) => ToggleSidebar(), Keys.Control | Keys.B);
+        Add(viewMenu, "Afficher/masquer le panneau", (_, _) => ToggleBottomPanel(), Keys.Control | Keys.J);
         Add(viewMenu, "Ouvrir les paramètres…", (_, _) => OpenSettingsDialog());
         Add(viewMenu, "Augmenter la taille du texte", (_, _) => AdjustEditorFontSize(1));
         Add(viewMenu, "Réduire la taille du texte", (_, _) => AdjustEditorFontSize(-1));
@@ -144,6 +166,7 @@ public sealed class Form1 : Form
         Add(runMenu, "Arrêter le débogage", async (_, _) => await StopDebuggingAsync());
         Add(runMenu, "Arrêter le fichier en cours", (_, _) => StopCurrentRun());
         Add(runMenu, "Envoyer une saisie au fichier…", (_, _) => SendScriptInput());
+        Add(runMenu, "Gérer les profils du workspace…", (_, _) => ManageWorkspaceProfiles());
         // F5 est routé par ProcessCmdKey : il lance le fichier hors débogage
         // et continue l’exécution lorsqu’un débogage est déjà actif.
         Add(runMenu, "Continuer le débogage", async (_, _) => await ContinueDebuggingAsync());
@@ -184,10 +207,15 @@ public sealed class Form1 : Form
         Add(learningMenu, "Activer/désactiver le mode examen", (_, _) => ToggleExamMode());
         var helpMenu = new ToolStripMenuItem("Aide");
         Add(helpMenu, "Raccourcis clavier", (_, _) => ShowShortcuts());
+        Add(helpMenu, "Registre des outils installés…", (_, _) => ShowToolRegistry());
         Add(helpMenu, "À propos de KEYCE CODE", (_, _) => ShowAbout());
         menu.Items.AddRange([fileMenu, editMenu, viewMenu, runMenu, gitMenu, aiMenu, extensionMenu, learningMenu, helpMenu]); MainMenuStrip = menu;
+        commandRegistry.Register("Projet", "Compiler", CompileProject);
+        commandRegistry.Register("Projet", "Exécuter le projet", RunProject);
+        commandRegistry.Register("Projet", "Analyser le code", AnalyzeCurrent);
+        commandRegistry.Register("IA", "Ouvrir l’assistant", () => SelectBottomTab("Assistant IA"), hiddenInExamMode: true);
 
-        var bar = new ToolStrip { BackColor = Color.FromArgb(30, 33, 40), ForeColor = Color.Gainsboro, GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(6, 3, 6, 3), Height = 34, Renderer = new ToolStripProfessionalRenderer(new DarkColors()) };
+        var bar = new ToolStrip { BackColor = Color.FromArgb(30, 33, 40), ForeColor = Color.Gainsboro, GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(6, 3, 6, 3), Height = 36, Renderer = new ToolStripProfessionalRenderer(new DarkColors()) };
         toolBar = bar;
         officialLogo = LoadOfficialLogo();
         if (officialLogo is not null)
@@ -195,21 +223,40 @@ public sealed class Form1 : Form
             bar.Items.Add(new ToolStripLabel { Image = officialLogo, ImageScaling = ToolStripItemImageScaling.None, ToolTipText = "KEYCE CODE" });
             bar.Items.Add(new ToolStripSeparator());
         }
-        Button(bar, "＋ Nouveau", () => NewFile()); Button(bar, "Ouvrir", OpenFile); Button(bar, "Projet C#", OpenProject); Button(bar, "Dossier", OpenWorkspace); Button(bar, "Enregistrer", SaveCurrent);
+        Button(bar, "＋ Nouveau", () => NewFile()); Button(bar, "Ouvrir", OpenFile); Button(bar, "Enregistrer", SaveCurrent);
         bar.Items.Add(new ToolStripSeparator()); Button(bar, "▶ Exécuter (F5)", async () => await RunCurrent());
         Button(bar, "🔨 Compiler", CompileProject); Button(bar, "▶ Projet", RunProject);
         Button(bar, "🧪 Tests", async () => await RunTestsAsync()); Button(bar, "🔍 Analyser", AnalyzeCurrent);
+        bar.Items.Add(new ToolStripSeparator());
+        var commandCenter = new ToolStripButton("⌕ Commandes")
+        {
+            ToolTipText = "Rechercher et exécuter une commande (Ctrl+Maj+P)",
+            AutoSize = true,
+            Padding = new Padding(16, 0, 16, 0),
+            Margin = new Padding(10, 0, 4, 0)
+        };
+        commandCenter.Click += (_, _) => ShowCommandPalette();
+        bar.Items.Add(commandCenter);
+        var account = new ToolStripButton("Compte") { Alignment = ToolStripItemAlignment.Right, ToolTipText = "Connexion GitHub facultative" };
+        account.Click += async (_, _) => await ManageGitHubAccountsAsync();
+        bar.Items.Add(account);
 
         var split = new SplitContainer { Size = new Size(1200, 700), Dock = DockStyle.Fill, SplitterDistance = 260, BackColor = Color.FromArgb(37, 40, 48), Panel1MinSize = 180, Panel2MinSize = 400 };
+        mainSplit = split;
         sideTabs = new TabControl { Dock = DockStyle.Fill, Appearance = TabAppearance.Normal, BackColor = Color.FromArgb(30, 33, 40), ForeColor = Color.Gainsboro };
         sideTabs.TabPages.Add(new TabPage("Explorateur") { Controls = { explorer } });
+        sideTabs.TabPages.Add(new TabPage("Recherche") { Controls = { searchView } });
         sideTabs.TabPages.Add(new TabPage("Contrôle source") { Controls = { sourceControl } });
         split.Panel1.Controls.Add(sideTabs);
         sourceControl.RefreshRequested += async () => await RefreshGitStatusAsync();
         sourceControl.StageRequested += async path => await StageGitPathAsync(path);
         sourceControl.UnstageRequested += async path => await UnstageGitPathAsync(path);
         sourceControl.DiffRequested += async (path, staged) => await ShowGitFileDiffAsync(path, staged);
+        sourceControl.ConflictFileRequested += OpenGitConflictFile;
+        sourceControl.ConflictResolutionRequested += async (path, resolution) => await ResolveGitConflictAsync(path, resolution);
         sourceControl.CommitRequested += async () => await CommitStagedChangesAsync();
+        searchView.SearchRequested += SearchWorkspace;
+        searchView.ResultActivated += OpenSearchResult;
         explorer.FileOpenRequested += OpenPath;
         explorer.ProjectOpened += project =>
         {
@@ -224,10 +271,13 @@ public sealed class Form1 : Form
         // les barres d'actions et les champs de saisie doivent rester entièrement
         // visibles, même lorsque la fenêtre n'est pas maximisée.
         var editorOutput = new SplitContainer { Size = new Size(900, 700), Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = 520, BackColor = Color.FromArgb(37, 40, 48), Panel1MinSize = 180, Panel2MinSize = 220 };
+        editorOutputSplit = editorOutput;
         ConfigureTabInteractions();
         editorOutput.Panel1.Controls.Add(tabs);
         var outputPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(20, 22, 27) };
         outputPanel.Controls.Add(output);
+        outputInputBar = BuildOutputInputBar();
+        outputPanel.Controls.Add(outputInputBar);
         outputHeader = new Label { Text = "  SORTIE", Dock = DockStyle.Top, Height = 28, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.Silver, BackColor = Color.FromArgb(30, 33, 40), Font = new Font("Segoe UI", 9, FontStyle.Bold) };
         outputPanel.Controls.Add(outputHeader);
         bottomTabs = new TabControl { Dock = DockStyle.Fill, MinimumSize = new Size(0, 220) };
@@ -238,12 +288,25 @@ public sealed class Form1 : Form
         bottomTabs.TabPages.Add(CreateWpfTab("Assistant IA", aiChatView));
         editorOutput.Panel2.Controls.Add(bottomTabs); split.Panel2.Controls.Add(editorOutput);
         var strip = new StatusStrip { BackColor = Color.FromArgb(0, 104, 156), ForeColor = Color.White, Font = new Font("Segoe UI", 9F) }; strip.Items.Add(status);
+        workspaceStatus = new ToolStripStatusLabel("Aucun dossier") { BorderSides = ToolStripStatusLabelBorderSides.Left, Padding = new Padding(8, 0, 8, 0) };
+        languageStatus = new ToolStripStatusLabel("Texte brut") { BorderSides = ToolStripStatusLabelBorderSides.Left, Padding = new Padding(8, 0, 8, 0) };
+        strip.Items.Add(workspaceStatus);
+        strip.Items.Add(languageStatus);
         strip.Items.Add(cursorStatus);
         statusStrip = strip;
-        Controls.Add(split); Controls.Add(bar); Controls.Add(menu); Controls.Add(strip);
+        activityBar = CreateActivityBar();
+        Controls.Add(split); Controls.Add(activityBar); Controls.Add(bar); Controls.Add(menu); Controls.Add(strip);
         bar.Dock = DockStyle.Top; menu.Dock = DockStyle.Top; strip.Dock = DockStyle.Bottom;
         ApplyChromeTheme();
-        tabs.SelectedIndexChanged += (_, _) => { UpdateCursorStatus(Editor()); UpdateAiContext(); };
+        tabs.SelectedIndexChanged += (_, _) =>
+        {
+            if (tabs.SelectedTab is { } selectedPage)
+                Text = $"{selectedPage.Text} — KEYCE CODE";
+            UpdateCursorStatus(Editor());
+            UpdateEditorContextStatus();
+            UpdateAiContext();
+            explorer.SelectFile(PathOf());
+        };
         NewFile();
         RefreshRecentProjectsMenu();
         RefreshExtensions();
@@ -287,7 +350,7 @@ public sealed class Form1 : Form
         try
         {
             if (settings.LastWorkspace is { } root && Directory.Exists(root))
-                explorer.OpenProject(root);
+                explorer.OpenWorkspace(root);
 
             foreach (var path in settings.OpenFiles.Where(File.Exists))
                 OpenPath(path);
@@ -310,6 +373,7 @@ public sealed class Form1 : Form
 
         try
         {
+            SaveWorkbenchLayout();
             settings.LastWorkspace = workspace is not null && Directory.Exists(workspace) ? workspace : null;
             settings.OpenFiles = tabs.TabPages.Cast<TabPage>()
                 .Select(PathOf)
@@ -345,6 +409,7 @@ public sealed class Form1 : Form
             sourceControl.ClearRepository();
             _ = RefreshGitDecorationsAsync();
         }
+        UpdateEditorContextStatus();
     }
 
     private async Task RefreshGitDecorationsAsync()
@@ -380,6 +445,41 @@ public sealed class Form1 : Form
             status.Text = $"Git : {snapshot.Branch}, {snapshot.Files.Count} fichier(s) modifié(s).";
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Git", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+    }
+
+    private void OpenGitConflictFile(string relativePath)
+    {
+        if (gitService is null) return;
+        try
+        {
+            var fullPath = Path.GetFullPath(Path.Combine(gitService.WorkingDirectory, relativePath));
+            if (!fullPath.StartsWith(gitService.WorkingDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(fullPath, gitService.WorkingDirectory, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Le chemin du conflit sort du dépôt Git.");
+            if (File.Exists(fullPath)) OpenPath(fullPath);
+            else MessageBox.Show(this, $"Le fichier en conflit est introuvable :\r\n{relativePath}", "Git — conflit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Git — conflit", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+    }
+
+    private async Task ResolveGitConflictAsync(string relativePath, GitConflictResolution resolution)
+    {
+        if (gitService is null) return;
+        var action = resolution switch
+        {
+            GitConflictResolution.Ours => "garder notre version",
+            GitConflictResolution.Theirs => "garder l’autre version",
+            _ => "marquer ce fichier comme résolu"
+        };
+        if (MessageBox.Show(this, $"Voulez-vous {action} pour « {relativePath} » ?", "Git — résolution du conflit", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            return;
+        try
+        {
+            await gitService.ResolveConflictAsync(relativePath, resolution);
+            await RefreshGitStatusAsync();
+            status.Text = $"Git : conflit traité pour {relativePath}.";
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Git — résolution", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
     private async Task StageGitPathAsync(string path)
@@ -695,8 +795,17 @@ public sealed class Form1 : Form
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Agent IA", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
-    private static void Add(ToolStripMenuItem parent, string label, EventHandler action, Keys shortcut = Keys.None)
-    { var item = new ToolStripMenuItem(label) { ShortcutKeys = shortcut }; item.Click += action; parent.DropDownItems.Add(item); }
+    private void Add(ToolStripMenuItem parent, string label, EventHandler action, Keys shortcut = Keys.None)
+    {
+        var item = new ToolStripMenuItem(label) { ShortcutKeys = shortcut };
+        item.Click += action;
+        parent.DropDownItems.Add(item);
+
+        var category = parent.Text ?? "Général";
+        var shortcutText = shortcut == Keys.None ? null : new KeysConverter().ConvertToString(shortcut);
+        var hiddenInExamMode = category is "IA" or "Extensions";
+        commandRegistry.Register(category, label, () => action(this, EventArgs.Empty), shortcutText, hiddenInExamMode);
+    }
     private static void Button(ToolStrip bar, string label, Action action)
     {
         var item = new ToolStripButton(label)
@@ -711,41 +820,225 @@ public sealed class Form1 : Form
         bar.Items.Add(item);
     }
 
+    private Panel CreateActivityBar()
+    {
+        var bar = new Panel
+        {
+            Dock = DockStyle.Left,
+            Width = 52,
+            BackColor = Color.FromArgb(24, 26, 31),
+            Padding = new Padding(5, 8, 5, 8)
+        };
+
+        var primary = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoSize = true,
+            BackColor = Color.Transparent
+        };
+        AddActivityButton(primary, "Explorer", "▤", "Explorateur (Ctrl+Maj+E)", () => ActivateActivity("Explorer"));
+        AddActivityButton(primary, "Recherche", "⌕", "Rechercher dans les fichiers (Ctrl+Maj+F)", () => ActivateActivity("Recherche"));
+        AddActivityButton(primary, "Git", "⑂", "Contrôle de code source (Ctrl+Maj+G)", () => ActivateActivity("Git"));
+        AddActivityButton(primary, "Exécuter", "▶", "Exécuter, compiler et déboguer", () => ActivateActivity("Exécuter"));
+        AddActivityButton(primary, "Extensions", "⊞", "Extensions et commandes ajoutées", () => ActivateActivity("Extensions"));
+        AddActivityButton(primary, "IA", "✦", "Assistant IA", () => ActivateActivity("IA"));
+
+        var secondary = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoSize = true,
+            BackColor = Color.Transparent
+        };
+        var account = CreateActivityButton("Compte", "●", "Compte GitHub facultatif", async () => await ManageGitHubAccountsAsync());
+        var preferences = CreateActivityButton("Préférences", "⚙", "Paramètres de KEYCE CODE", OpenSettingsDialog);
+        secondary.Controls.Add(account);
+        secondary.Controls.Add(preferences);
+
+        bar.Controls.Add(secondary);
+        bar.Controls.Add(primary);
+        return bar;
+    }
+
+    private void AddActivityButton(Control parent, string key, string glyph, string toolTip, Action action)
+    {
+        var button = CreateActivityButton(key, glyph, toolTip, action);
+        activityButtons[key] = button;
+        parent.Controls.Add(button);
+    }
+
+    private Button CreateActivityButton(string accessibleName, string glyph, string toolTip, Action action)
+    {
+        var button = new Button
+        {
+            Text = glyph,
+            AccessibleName = accessibleName,
+            AccessibleDescription = toolTip,
+            AccessibleRole = AccessibleRole.PushButton,
+            AutoSize = false,
+            Size = new Size(42, 42),
+            Margin = new Padding(0, 0, 0, 5),
+            FlatStyle = FlatStyle.Flat,
+            FlatAppearance = { BorderSize = 0 },
+            Font = new Font("Segoe UI Symbol", 17F, FontStyle.Regular),
+            Cursor = Cursors.Hand,
+            TabStop = true,
+            UseVisualStyleBackColor = false
+        };
+        var tip = new ToolTip();
+        tip.SetToolTip(button, toolTip);
+        button.Click += (_, _) => action();
+        return button;
+    }
+
+    private void ActivateActivity(string activity, bool invokeCommand = true)
+    {
+        settings.ActiveActivity = activity;
+        UpdateActivityButtons();
+
+        switch (activity)
+        {
+            case "Explorer":
+                ShowSidebarTab("Explorateur");
+                break;
+            case "Recherche":
+                ShowSidebarTab("Recherche");
+                if (invokeCommand) searchView.FocusQuery();
+                break;
+            case "Git":
+                ShowSidebarTab("Contrôle source");
+                if (invokeCommand) _ = RefreshGitStatusAsync();
+                break;
+            case "Exécuter":
+                if (editorOutputSplit is not null) editorOutputSplit.Panel2Collapsed = false;
+                SelectBottomTab("Compilation");
+                status.Text = "Zone d’exécution ouverte : compiler, tester, exécuter ou déboguer.";
+                break;
+            case "Extensions":
+                if (invokeCommand) RefreshExtensions();
+                status.Text = "Extensions actualisées. Les commandes disponibles sont dans le menu Extensions et la palette.";
+                break;
+            case "IA":
+                if (editorOutputSplit is not null) editorOutputSplit.Panel2Collapsed = false;
+                SelectBottomTab("Assistant IA");
+                break;
+        }
+
+        UpdateEditorContextStatus();
+    }
+
+    private void ShowSidebarTab(string title)
+    {
+        if (mainSplit is not null) mainSplit.Panel1Collapsed = false;
+        var page = sideTabs?.TabPages.Cast<TabPage>().FirstOrDefault(candidate => string.Equals(candidate.Text, title, StringComparison.Ordinal));
+        if (page is not null && sideTabs is not null) sideTabs.SelectedTab = page;
+    }
+
+    private void ToggleSidebar()
+    {
+        if (mainSplit is null) return;
+        mainSplit.Panel1Collapsed = !mainSplit.Panel1Collapsed;
+        status.Text = mainSplit.Panel1Collapsed ? "Barre latérale masquée." : "Barre latérale affichée.";
+    }
+
+    private void ToggleBottomPanel()
+    {
+        if (editorOutputSplit is null) return;
+        editorOutputSplit.Panel2Collapsed = !editorOutputSplit.Panel2Collapsed;
+        status.Text = editorOutputSplit.Panel2Collapsed ? "Panneau inférieur masqué." : "Panneau inférieur affiché.";
+    }
+
+    private void RestoreWorkbenchLayout()
+    {
+        if (mainSplit is null || editorOutputSplit is null) return;
+
+        mainSplit.Panel1Collapsed = !settings.WorkbenchSidebarVisible;
+        if (!mainSplit.Panel1Collapsed)
+            mainSplit.SplitterDistance = Math.Clamp(settings.WorkbenchSidebarWidth, mainSplit.Panel1MinSize, Math.Max(mainSplit.Panel1MinSize, mainSplit.Width - mainSplit.Panel2MinSize));
+
+        editorOutputSplit.Panel2Collapsed = !settings.WorkbenchPanelVisible;
+        if (!editorOutputSplit.Panel2Collapsed)
+        {
+            var maximumPanelHeight = Math.Max(editorOutputSplit.Panel2MinSize, editorOutputSplit.Height - editorOutputSplit.Panel1MinSize);
+            var bottomHeight = Math.Clamp(settings.WorkbenchBottomHeight, editorOutputSplit.Panel2MinSize, maximumPanelHeight);
+            editorOutputSplit.SplitterDistance = Math.Max(editorOutputSplit.Panel1MinSize, editorOutputSplit.Height - bottomHeight);
+        }
+
+        ActivateActivity(settings.ActiveActivity, invokeCommand: false);
+    }
+
+    private void SaveWorkbenchLayout()
+    {
+        if (mainSplit is not null)
+        {
+            settings.WorkbenchSidebarVisible = !mainSplit.Panel1Collapsed;
+            if (!mainSplit.Panel1Collapsed) settings.WorkbenchSidebarWidth = mainSplit.SplitterDistance;
+        }
+        if (editorOutputSplit is not null)
+        {
+            settings.WorkbenchPanelVisible = !editorOutputSplit.Panel2Collapsed;
+            if (!editorOutputSplit.Panel2Collapsed) settings.WorkbenchBottomHeight = editorOutputSplit.Panel2.Height;
+        }
+    }
+
+    private void UpdateActivityButtons()
+    {
+        var dark = !string.Equals(settings.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+        var inactive = dark ? Color.FromArgb(24, 26, 31) : Color.FromArgb(232, 235, 240);
+        var active = dark ? Color.FromArgb(44, 50, 60) : Color.FromArgb(207, 230, 245);
+        var foreground = dark ? Color.Gainsboro : Color.FromArgb(32, 35, 40);
+        var accent = dark ? Color.FromArgb(48, 178, 232) : Color.FromArgb(0, 104, 156);
+
+        if (activityBar is not null) activityBar.BackColor = inactive;
+        foreach (var (key, button) in activityButtons)
+        {
+            var selected = string.Equals(key, settings.ActiveActivity, StringComparison.Ordinal);
+            button.BackColor = selected ? active : inactive;
+            button.ForeColor = selected ? accent : foreground;
+            button.FlatAppearance.BorderColor = selected ? accent : inactive;
+            button.FlatAppearance.BorderSize = selected ? 1 : 0;
+        }
+    }
+
+    private void UpdateEditorContextStatus()
+    {
+        if (workspaceStatus is not null)
+            workspaceStatus.Text = string.IsNullOrWhiteSpace(workspace) ? "Aucun dossier" : Path.GetFileName(workspace.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+
+        if (languageStatus is not null)
+        {
+            var extension = (Path.GetExtension(PathOf()) ?? string.Empty).ToLowerInvariant();
+            languageStatus.Text = extension switch
+            {
+                ".cs" => "C#",
+                ".py" => "Python",
+                ".js" or ".jsx" => "JavaScript",
+                ".ts" or ".tsx" => "TypeScript",
+                ".html" or ".htm" => "HTML",
+                ".css" or ".scss" or ".less" => "CSS",
+                ".php" => "PHP",
+                ".java" => "Java",
+                ".go" => "Go",
+                ".rs" => "Rust",
+                ".md" => "Markdown",
+                ".json" => "JSON",
+                ".yml" or ".yaml" => "YAML",
+                ".sql" => "SQL",
+                ".ps1" or ".psm1" => "PowerShell",
+                ".sh" or ".bash" => "Bash",
+                ".bat" or ".cmd" => "Batch",
+                _ => "Texte brut"
+            };
+        }
+    }
+
     private void ShowCommandPalette()
     {
-        var commands = new List<(string Label, Action Action)>
-        {
-            ("Fichier : Nouveau", NewFile),
-            ("Fichier : Ouvrir", OpenFile),
-            ("Fichier : Enregistrer", SaveCurrent),
-            ("Fichier : Enregistrer tout", () => _ = SaveAllOpenFiles()),
-            ("Fichier : Enregistrer sous", SaveAs),
-            ("Fichier : Fermer l’onglet", CloseCurrent),
-            ("Fichier : Fermer tous les onglets", CloseAll),
-            ("Édition : Annuler", () => Editor()?.Undo()),
-            ("Édition : Rétablir", () => Editor()?.Redo()),
-            ("Édition : Rechercher", FindText),
-            ("Édition : Remplacer", ReplaceText),
-            ("Édition : Aller à la ligne", GoToLine),
-            ("Édition : Aller au symbole", GoToSymbol),
-            ("Édition : Renommer le symbole", RenameSymbol),
-            ("Édition : Trouver les références", FindReferences),
-            ("Édition : Aller à la définition", GoToDefinition),
-            ("Édition : Formater le document", FormatCurrent),
-            ("Projet : Compiler", CompileProject),
-            ("Projet : Exécuter", RunProject),
-            ("Projet : Lancer les tests", async () => await RunTestsAsync()),
-            ("Projet : Analyser le code", AnalyzeCurrent),
-            ("Débogage : Ajouter/retirer un point d’arrêt", ToggleBreakpoint),
-            ("Débogage : Démarrer", async () => await StartDebuggingAsync()),
-            ("Débogage : Arrêter", async () => await StopDebuggingAsync()),
-            ("Git : Actualiser", async () => await RefreshGitStatusAsync()),
-            ("IA : Ouvrir l’assistant", () => SelectBottomTab("Assistant IA")),
-            ("Extensions : Actualiser", RefreshExtensions)
-        };
-        if (settings.ExamMode)
-            commands.RemoveAll(command => command.Label.StartsWith("IA :", StringComparison.Ordinal) || command.Label.StartsWith("Extensions :", StringComparison.Ordinal));
-        else
+        var commands = commandRegistry.GetPaletteEntries(settings.ExamMode).ToList();
+        if (!settings.ExamMode)
             commands.AddRange(extensionService.Commands.Select(command => ($"Extension : {command.Label}", command.Action)));
         using var palette = new CommandPaletteForm(commands);
         palette.ShowDialog(this);
@@ -763,6 +1056,8 @@ public sealed class Form1 : Form
         {
             Renderer = new ToolStripProfessionalRenderer(new DarkColors())
         };
+        AddTabContextCommand("Épingler / Désépingler", TogglePinContextTab);
+        tabContextMenu.Items.Add(new ToolStripSeparator());
         AddTabContextCommand("Fermer", CloseContextTab);
         AddTabContextCommand("Fermer les autres", () => CloseOtherTabs(contextTabIndex));
         AddTabContextCommand("Fermer à droite", () => CloseTabsToRight(contextTabIndex));
@@ -883,7 +1178,11 @@ public sealed class Form1 : Form
             status.Text = "Le projet récent n’existe plus.";
             return;
         }
-        try { explorer.OpenProject(path); }
+        try
+        {
+            if (Directory.Exists(path)) explorer.OpenWorkspace(path);
+            else explorer.OpenProject(path);
+        }
         catch (Exception ex) { MessageBox.Show(this, $"Impossible d’ouvrir le projet récent.\n{ex.Message}", "KEYCE CODE", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
@@ -924,8 +1223,8 @@ public sealed class Form1 : Form
 
     private void OpenWorkspace()
     {
-        using var dialog = new FolderBrowserDialog { Description = "Choisissez le dossier contenant un projet C#" };
-        if (dialog.ShowDialog(this) == DialogResult.OK) explorer.OpenProject(dialog.SelectedPath);
+        using var dialog = new FolderBrowserDialog { Description = "Choisissez un dossier de workspace ou de projet" };
+        if (dialog.ShowDialog(this) == DialogResult.OK) explorer.OpenWorkspace(dialog.SelectedPath);
     }
 
     private void SaveCurrent() { if (tabs.SelectedTab is { } page) SavePage(page); }
@@ -997,6 +1296,23 @@ public sealed class Form1 : Form
             outputHeader.BackColor = dark ? Color.FromArgb(30, 33, 40) : Color.FromArgb(232, 235, 240);
             outputHeader.ForeColor = dark ? Color.Silver : Color.FromArgb(32, 35, 40);
         }
+        if (outputInputBar is not null)
+        {
+            outputInputBar.BackColor = dark ? Color.FromArgb(30, 33, 40) : Color.FromArgb(232, 235, 240);
+            outputInputBar.ForeColor = dark ? Color.Gainsboro : Color.FromArgb(32, 35, 40);
+        }
+        if (outputInputBox is not null)
+        {
+            outputInputBox.BackColor = dark ? Color.FromArgb(45, 49, 58) : Color.White;
+            outputInputBox.ForeColor = dark ? Color.Gainsboro : Color.FromArgb(32, 35, 40);
+        }
+        foreach (var btn in new[] { outputSendButton, outputStopButton, outputClearButton })
+        {
+            if (btn is null) continue;
+            btn.BackColor = dark ? Color.FromArgb(52, 57, 68) : Color.FromArgb(218, 222, 230);
+            btn.ForeColor = dark ? Color.Gainsboro : Color.FromArgb(32, 35, 40);
+        }
+        UpdateActivityButtons();
     }
 
     private void ToggleLearningMode()
@@ -1100,6 +1416,219 @@ public sealed class Form1 : Form
             MessageBoxIcon.Information);
     }
 
+    private void ManageWorkspaceProfiles()
+    {
+        if (string.IsNullOrWhiteSpace(workspace) || !Directory.Exists(workspace))
+        {
+            MessageBox.Show(this, "Ouvrez d’abord un dossier de workspace.", "Profils workspace", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        List<WorkspaceExecutionProfile> profiles;
+        try { profiles = workspaceProfileService.Load(workspace).ToList(); }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Profils workspace", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        using var dialog = new Form
+        {
+            Text = "Profils Build / Run / Test / Debug",
+            StartPosition = FormStartPosition.CenterParent,
+            MinimumSize = new Size(760, 480),
+            Size = new Size(900, 560),
+            BackColor = Color.FromArgb(37, 40, 48),
+            ForeColor = Color.Gainsboro,
+            FormBorderStyle = FormBorderStyle.Sizable
+        };
+
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Padding = new Padding(12), BackColor = dialog.BackColor };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 210));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        var list = new ListBox { Dock = DockStyle.Fill, BackColor = Color.FromArgb(28, 31, 38), ForeColor = Color.Gainsboro, IntegralHeight = false };
+        var editor = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 6, Padding = new Padding(8, 0, 0, 0) };
+        editor.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+        editor.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (var i = 0; i < 6; i++) editor.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+
+        var name = new TextBox { Dock = DockStyle.Fill };
+        var build = new TextBox { Dock = DockStyle.Fill };
+        var run = new TextBox { Dock = DockStyle.Fill };
+        var test = new TextBox { Dock = DockStyle.Fill };
+        var debug = new TextBox { Dock = DockStyle.Fill };
+        var directory = new TextBox { Dock = DockStyle.Fill };
+        var fields = new[] { name, build, run, test, debug, directory };
+        var labels = new[] { "Nom", "Build", "Run", "Test", "Debug", "Dossier de travail" };
+        for (var i = 0; i < labels.Length; i++)
+        {
+            editor.Controls.Add(new Label { Text = labels[i], AutoSize = true, ForeColor = Color.Gainsboro, Anchor = AnchorStyles.Left }, 0, i);
+            editor.Controls.Add(fields[i], 1, i);
+        }
+
+        var newButton = new Button { Text = "Nouveau", AutoSize = true };
+        var presetButton = new Button { Text = "Modèles…", AutoSize = true };
+        var deleteButton = new Button { Text = "Supprimer", AutoSize = true };
+        var activateButton = new Button { Text = "Utiliser ce profil", AutoSize = true };
+        var saveButton = new Button { Text = "Enregistrer", AutoSize = true };
+        var cancelButton = new Button { Text = "Annuler", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        actions.Controls.Add(cancelButton); actions.Controls.Add(saveButton); actions.Controls.Add(activateButton); actions.Controls.Add(deleteButton); actions.Controls.Add(presetButton); actions.Controls.Add(newButton);
+
+        root.Controls.Add(list, 0, 0); root.Controls.Add(editor, 1, 0); root.Controls.Add(actions, 0, 1); root.SetColumnSpan(actions, 2);
+        dialog.Controls.Add(root);
+        dialog.AcceptButton = saveButton; dialog.CancelButton = cancelButton;
+
+        void RefreshList(int selected = 0)
+        {
+            list.Items.Clear();
+            foreach (var profile in profiles) list.Items.Add(profile.Name);
+            if (list.Items.Count > 0) list.SelectedIndex = Math.Clamp(selected, 0, list.Items.Count - 1);
+        }
+
+        void LoadFields()
+        {
+            if (list.SelectedIndex < 0 || list.SelectedIndex >= profiles.Count) return;
+            var profile = profiles[list.SelectedIndex];
+            name.Text = profile.Name; build.Text = profile.BuildCommand; run.Text = profile.RunCommand;
+            test.Text = profile.TestCommand; debug.Text = profile.DebugCommand; directory.Text = profile.WorkingDirectory ?? string.Empty;
+        }
+
+        bool ApplyFields()
+        {
+            if (list.SelectedIndex < 0) return true;
+            if (fields.Take(5).Any(field => string.IsNullOrWhiteSpace(field.Text)))
+            {
+                MessageBox.Show(dialog, "Le nom et les quatre commandes sont obligatoires.", "Profil incomplet", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+            profiles[list.SelectedIndex] = new WorkspaceExecutionProfile(name.Text.Trim(), build.Text.Trim(), run.Text.Trim(), test.Text.Trim(), debug.Text.Trim(), string.IsNullOrWhiteSpace(directory.Text) ? null : directory.Text.Trim());
+            return true;
+        }
+
+        list.SelectedIndexChanged += (_, _) => LoadFields();
+        newButton.Click += (_, _) =>
+        {
+            if (!ApplyFields()) return;
+            profiles.Add(new WorkspaceExecutionProfile($"Profil {profiles.Count + 1}", "dotnet build", "dotnet run", "dotnet test", "dotnet run"));
+            RefreshList(profiles.Count - 1);
+        };
+        presetButton.Click += (_, _) =>
+        {
+            if (!ApplyFields()) return;
+            var presetMenu = new ContextMenuStrip();
+            foreach (var preset in WorkspaceProfileService.GetBuiltInPresets())
+            {
+                var item = new ToolStripMenuItem($"{preset.Name}  ({preset.RunCommand})");
+                item.Click += (_, _) =>
+                {
+                    var uniqueName = preset.Name;
+                    var suffix = 2;
+                    while (profiles.Any(p => string.Equals(p.Name, uniqueName, StringComparison.OrdinalIgnoreCase)))
+                        uniqueName = $"{preset.Name} ({suffix++})";
+                    profiles.Add(preset with { Name = uniqueName });
+                    RefreshList(profiles.Count - 1);
+                };
+                presetMenu.Items.Add(item);
+            }
+            presetMenu.Show(presetButton, new Point(0, presetButton.Height));
+        };
+        deleteButton.Click += (_, _) =>
+        {
+            if (profiles.Count == 1) { MessageBox.Show(dialog, "Conservez au moins un profil.", "Profil workspace", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+            var index = list.SelectedIndex; if (index < 0) return;
+            profiles.RemoveAt(index); RefreshList(Math.Max(0, index - 1));
+        };
+        saveButton.Click += (_, _) =>
+        {
+            if (!ApplyFields()) return;
+            try { workspaceProfileService.Save(workspace, profiles); status.Text = "Profils workspace enregistrés."; dialog.DialogResult = DialogResult.OK; }
+            catch (Exception ex) { MessageBox.Show(dialog, ex.Message, "Enregistrement impossible", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        };
+        activateButton.Click += (_, _) =>
+        {
+            if (!ApplyFields() || list.SelectedIndex < 0) return;
+            try
+            {
+                workspaceProfileService.Save(workspace, profiles);
+                var active = workspaceProfileService.SetActive(workspace, profiles[list.SelectedIndex].Name);
+                status.Text = $"Profil workspace actif : {active}.";
+                MessageBox.Show(dialog, $"Le profil « {active} » sera utilisé comme profil actif du workspace.", "Profil workspace", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex) { MessageBox.Show(dialog, ex.Message, "Activation impossible", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        };
+        RefreshList();
+        dialog.ShowDialog(this);
+    }
+
+    private void ShowWorkspaceProfiles()
+    {
+        if (string.IsNullOrWhiteSpace(workspace) || !Directory.Exists(workspace))
+        {
+            output.Text = "Ouvrez un dossier de workspace avant de consulter ses profils.";
+            SelectBottomTab("Sortie");
+            status.Text = "Aucun workspace ouvert.";
+            return;
+        }
+
+        try
+        {
+            var profiles = workspaceProfileService.Load(workspace);
+            var activeName = workspaceProfileService.GetActiveName(workspace);
+            output.Clear();
+            output.AppendText($"PROFILS DU WORKSPACE\r\n{workspace}\r\n\r\n");
+            output.AppendText($"Profil actif : {activeName ?? profiles[0].Name}\r\n\r\n");
+            output.AppendText($"Configuration : {workspaceProfileService.GetConfigurationPath(workspace)}\r\n\r\n");
+            foreach (var profile in profiles)
+            {
+                output.AppendText($"[{profile.Name}]\r\n");
+                output.AppendText($"  Build : {profile.BuildCommand}\r\n");
+                output.AppendText($"  Run   : {profile.RunCommand}\r\n");
+                output.AppendText($"  Test  : {profile.TestCommand}\r\n");
+                output.AppendText($"  Debug : {profile.DebugCommand}\r\n");
+                if (!string.IsNullOrWhiteSpace(profile.WorkingDirectory))
+                    output.AppendText($"  Dossier : {profile.WorkingDirectory}\r\n");
+                output.AppendText("\r\n");
+            }
+
+            SelectBottomTab("Sortie");
+            status.Text = $"Profils workspace : {profiles.Count} profil(s).";
+        }
+        catch (Exception ex)
+        {
+            output.Text = "Impossible de charger les profils du workspace : " + ex.Message;
+            SelectBottomTab("Sortie");
+            status.Text = "Échec des profils workspace.";
+        }
+    }
+
+    private void ShowToolRegistry()
+    {
+        try
+        {
+            var results = toolRegistryService.InspectAll();
+            output.Clear();
+            output.AppendText("REGISTRE DES OUTILS KEYCE CODE\r\n\r\n");
+            foreach (var (provider, tool) in results)
+            {
+                var state = tool.IsAvailable ? "✓ disponible" : "✗ absent";
+                output.AppendText($"{state} | {provider.DisplayName} ({provider.Executable})");
+                if (!string.IsNullOrWhiteSpace(tool.Version)) output.AppendText($" | {tool.Version}");
+                output.AppendText($"\r\n    {tool.Message}\r\n");
+            }
+
+            SelectBottomTab("Sortie");
+            status.Text = $"Registre des outils : {results.Count(result => result.Status.IsAvailable)}/{results.Count} disponible(s).";
+        }
+        catch (Exception ex)
+        {
+            output.Text = "Impossible de lire le registre des outils : " + ex.Message;
+            status.Text = "Échec du registre des outils.";
+        }
+    }
+
     private void ShowAbout()
     {
         using var dialog = new Form
@@ -1198,8 +1727,52 @@ public sealed class Form1 : Form
     private void CompileProject()
     {
         if (!TrySetProjectPath()) return;
+        var root = workspace ?? (PathOf() is { } file ? Path.GetDirectoryName(file) : null);
+        if (!string.IsNullOrWhiteSpace(root))
+        {
+            var profile = workspaceProfileService.LoadActive(root);
+            if (!string.Equals(profile.BuildCommand.Trim(), "dotnet build", StringComparison.OrdinalIgnoreCase))
+            {
+                _ = RunProfileCommandAsync(root, profile, "Build", profile.BuildCommand);
+                return;
+            }
+
+            if (HasDotnetProjectIn(root) is false && PathOf() is { } activeFile)
+            {
+                var ext = Path.GetExtension(activeFile);
+                if (!ext.Equals(".cs", StringComparison.OrdinalIgnoreCase) && languageRunnerService.ResolveCompile(activeFile) is not null)
+                {
+                    _ = CompileCurrentNonCSharpAsync(activeFile);
+                    return;
+                }
+            }
+        }
         SelectBottomTab("Compilation");
         if (outputViewModel.CompileCommand.CanExecute(null)) outputViewModel.CompileCommand.Execute(null);
+    }
+
+    private async Task RunProfileCommandAsync(string root, WorkspaceExecutionProfile profile, string stage, string command)
+    {
+        try
+        {
+            SelectBottomTab("Sortie");
+            output.Clear();
+            outputViewModel.Diagnostics.Clear();
+            status.Text = $"Profil {profile.Name} : {stage} en cours…";
+            var result = await workspaceTaskService.RunProfileCommandAsync(root, profile, stage, command);
+            output.AppendText(result.Output);
+            foreach (var diagnostic in result.Diagnostics)
+                outputViewModel.Diagnostics.Add(diagnostic);
+            ApplyBuildDiagnostics(result.Diagnostics);
+            status.Text = result.Success
+                ? $"Profil {profile.Name} : {stage} réussi."
+                : $"Profil {profile.Name} : {stage} échoué.";
+        }
+        catch (Exception ex)
+        {
+            output.AppendText("\r\nErreur : " + ex.Message);
+            status.Text = $"Profil {profile.Name} : échec.";
+        }
     }
 
     private async Task RunTestsAsync()
@@ -1214,12 +1787,29 @@ public sealed class Form1 : Form
         {
             SelectBottomTab("Sortie");
             output.Clear();
+            outputViewModel.Diagnostics.Clear();
             output.AppendText("> dotnet test\r\n\r\n");
             status.Text = "Tests en cours…";
-            var result = await testService.RunAsync(root);
-            output.AppendText(result.Output);
-            output.AppendText($"\r\nRésultat : {result.Passed} réussi(s), {result.Failed} échec(s), {result.Skipped} ignoré(s).\r\n");
-            status.Text = result.Success ? $"Tests réussis : {result.Passed}." : $"Tests échoués : {result.Failed}.";
+            var activeProfile = workspaceProfileService.LoadActive(root);
+            if (string.Equals(activeProfile.TestCommand.Trim(), "dotnet test", StringComparison.OrdinalIgnoreCase))
+            {
+                var testResult = await testService.RunAsync(root);
+                output.AppendText(testResult.Output);
+                foreach (var diagnostic in testResult.Diagnostics ?? [])
+                    outputViewModel.Diagnostics.Add(diagnostic);
+                ApplyBuildDiagnostics(testResult.Diagnostics ?? []);
+                output.AppendText($"\r\nRésultat : {testResult.Passed} réussi(s), {testResult.Failed} échec(s), {testResult.Skipped} ignoré(s).\r\n");
+                status.Text = testResult.Success ? $"Tests réussis : {testResult.Passed}." : $"Tests échoués : {testResult.Failed}.";
+            }
+            else
+            {
+                var profileResult = await workspaceTaskService.RunProfileTestAsync(root, activeProfile);
+                output.AppendText(profileResult.Output);
+                foreach (var diagnostic in profileResult.Diagnostics)
+                    outputViewModel.Diagnostics.Add(diagnostic);
+                ApplyBuildDiagnostics(profileResult.Diagnostics);
+                status.Text = profileResult.Success ? $"Profil {activeProfile.Name} : tests réussis." : $"Profil {activeProfile.Name} : tests échoués.";
+            }
         }
         catch (Exception ex)
         {
@@ -1247,6 +1837,17 @@ public sealed class Form1 : Form
         try
         {
             debuggerService.PreferredAdapterPath = settings.DebuggerPath;
+            var activeProfile = workspaceProfileService.LoadActive(path);
+            if (!string.Equals(activeProfile.DebugCommand.Trim(), "dotnet run", StringComparison.OrdinalIgnoreCase))
+            {
+                await RunProfileCommandAsync(path, activeProfile, "Debug", activeProfile.DebugCommand);
+                return;
+            }
+            if (debuggerService.FindAdapter() is null)
+            {
+                MessageBox.Show(this, debuggerService.GetAdapterStatus(), "Débogueur .NET", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             SaveAllOpenFiles();
             var project = outputViewModel.ResolveRunnableProject(path);
             if (string.IsNullOrWhiteSpace(project)) throw new FileNotFoundException("Aucun projet .csproj trouvé.");
@@ -1316,12 +1917,44 @@ public sealed class Form1 : Form
     private void RunProject()
     {
         if (!TrySetProjectPath()) return;
+        var root = workspace ?? (PathOf() is { } file ? Path.GetDirectoryName(file) : null);
+        if (!string.IsNullOrWhiteSpace(root))
+        {
+            var profile = workspaceProfileService.LoadActive(root);
+            if (!string.Equals(profile.RunCommand.Trim(), "dotnet run", StringComparison.OrdinalIgnoreCase))
+            {
+                _ = RunProfileCommandAsync(root, profile, "Run", profile.RunCommand);
+                return;
+            }
+
+            if (HasDotnetProjectIn(root) is false && PathOf() is { } activeFile
+                && !Path.GetExtension(activeFile).Equals(".cs", StringComparison.OrdinalIgnoreCase)
+                && languageRunnerService.Resolve(activeFile) is not null)
+            {
+                _ = RunCurrent();
+                return;
+            }
+        }
         SelectBottomTab("Compilation");
         if (outputViewModel.RunCommand.CanExecute(null)) outputViewModel.RunCommand.Execute(null);
     }
 
+    private static bool HasDotnetProjectIn(string root)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories)
+                .Any(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+                || Directory.EnumerateFiles(root, "*.sln", SearchOption.TopDirectoryOnly).Any()
+                || Directory.EnumerateFiles(root, "*.slnx", SearchOption.TopDirectoryOnly).Any();
+        }
+        catch { return false; }
+    }
+
     private void SelectBottomTab(string title)
     {
+        if (editorOutputSplit is not null && editorOutputSplit.Panel2Collapsed)
+            editorOutputSplit.Panel2Collapsed = false;
         if (bottomTabs is null) return;
         var page = bottomTabs.TabPages.Cast<TabPage>()
             .FirstOrDefault(candidate => string.Equals(candidate.Text, title, StringComparison.Ordinal));
@@ -1376,8 +2009,10 @@ public sealed class Form1 : Form
     private void UpdateTitle(TabPage page)
     {
         var editor = EditorOf(page);
-        page.Text = (PathOf(page) is { } p ? Path.GetFileName(p) : "Sans titre") + (editor?.Modified == true ? " •" : "");
-        Text = $"{page.Text} — KEYCE CODE";
+        var pin = pinnedTabs.Contains(page) ? "📌 " : string.Empty;
+        page.Text = pin + (PathOf(page) is { } p ? Path.GetFileName(p) : "Sans titre") + (editor?.Modified == true ? " •" : "");
+        if (ReferenceEquals(page, tabs.SelectedTab))
+            Text = $"{page.Text} — KEYCE CODE";
         if (editor is not null) { editor.TextChanged -= OnEditorChanged; editor.TextChanged += OnEditorChanged; }
     }
     private void OnEditorChanged(object? sender, EventArgs e)
@@ -1471,11 +2106,30 @@ public sealed class Form1 : Form
     }
     private void CloseContextTab() => ClosePageAt(contextTabIndex);
 
+    private void TogglePinContextTab()
+    {
+        if (contextTabIndex < 0 || contextTabIndex >= tabs.TabPages.Count) return;
+        var page = tabs.TabPages[contextTabIndex];
+        if (!pinnedTabs.Add(page))
+        {
+            pinnedTabs.Remove(page);
+            UpdateTitle(page);
+            return;
+        }
+
+        var pinnedCount = tabs.TabPages.Cast<TabPage>().Count(item => pinnedTabs.Contains(item) && !ReferenceEquals(item, page));
+        tabs.TabPages.Remove(page);
+        tabs.TabPages.Insert(Math.Min(pinnedCount, tabs.TabCount), page);
+        tabs.SelectedTab = page;
+        UpdateTitle(page);
+    }
+
     private void ClosePageAt(int index)
     {
         if (index < 0 || index >= tabs.TabPages.Count) return;
         var page = tabs.TabPages[index];
         if (!CanClose(page)) return;
+        pinnedTabs.Remove(page);
         tabs.TabPages.Remove(page);
         page.Dispose();
         if (tabs.TabCount == 0) NewFile();
@@ -1491,10 +2145,13 @@ public sealed class Form1 : Form
     private void CloseOtherTabs(int keepIndex)
     {
         if (keepIndex < 0 || keepIndex >= tabs.TabPages.Count) return;
-        var pages = tabs.TabPages.Cast<TabPage>().Where((_, index) => index != keepIndex).ToList();
+        var pages = tabs.TabPages.Cast<TabPage>()
+            .Where((page, index) => index != keepIndex && !pinnedTabs.Contains(page))
+            .ToList();
         if (!CanClosePages(pages)) return;
         foreach (var page in pages)
         {
+            pinnedTabs.Remove(page);
             tabs.TabPages.Remove(page);
             page.Dispose();
         }
@@ -1505,10 +2162,14 @@ public sealed class Form1 : Form
     private void CloseTabsToRight(int startIndex)
     {
         if (startIndex < 0 || startIndex >= tabs.TabPages.Count) return;
-        var pages = tabs.TabPages.Cast<TabPage>().Skip(startIndex + 1).ToList();
+        var pages = tabs.TabPages.Cast<TabPage>()
+            .Skip(startIndex + 1)
+            .Where(page => !pinnedTabs.Contains(page))
+            .ToList();
         if (!CanClosePages(pages)) return;
         foreach (var page in pages)
         {
+            pinnedTabs.Remove(page);
             tabs.TabPages.Remove(page);
             page.Dispose();
         }
@@ -1532,6 +2193,7 @@ public sealed class Form1 : Form
 
         foreach (var page in pages)
         {
+            pinnedTabs.Remove(page);
             tabs.TabPages.Remove(page);
             page.Dispose();
         }
@@ -1681,35 +2343,44 @@ public sealed class Form1 : Form
             MessageBox.Show(this, "Ouvrez un dossier ou un fichier avant de rechercher dans les fichiers.", "Recherche", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
+        ActivateActivity("Recherche");
+    }
 
-        var query = Microsoft.VisualBasic.Interaction.InputBox("Texte à rechercher dans le projet :", "Rechercher dans les fichiers");
-        if (string.IsNullOrEmpty(query)) return;
+    private void SearchWorkspace(string query, bool caseSensitive, bool regularExpression)
+    {
+        var root = workspace ?? (PathOf() is { } file ? Path.GetDirectoryName(file) : null);
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            searchView.ShowMessage("Ouvrez un dossier ou un fichier avant de rechercher.");
+            status.Text = "Recherche impossible : aucun dossier ouvert.";
+            return;
+        }
 
         try
         {
-            var results = searchService.Search(root, query);
-            SelectBottomTab("Sortie");
-            output.Clear();
-            searchRanges.Clear();
-            if (results.Count == 0)
-            {
-                output.Text = $"Aucun résultat pour « {query} ».";
-                status.Text = "Recherche terminée : aucun résultat.";
-                return;
-            }
-
-            foreach (var result in results)
-            {
-                var start = output.TextLength;
-                output.AppendText($"{result.FilePath}({result.Line},{result.Column}) : {result.Text.Trim()}\r\n");
-                searchRanges.Add((start, output.TextLength, result.FilePath, result.Line, result.Column));
-            }
-            status.Text = $"Recherche terminée : {results.Count} résultat(s).";
+            var results = searchService.Search(root, query, caseSensitive, regularExpression);
+            searchView.ShowResults(query, results);
+            status.Text = results.Count == 0
+                ? "Recherche terminée : aucun résultat."
+                : $"Recherche terminée : {results.Count} résultat(s).";
+        }
+        catch (ArgumentException ex)
+        {
+            searchView.ShowMessage("Expression de recherche invalide : " + ex.Message);
+            status.Text = "Recherche invalide.";
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Erreur de recherche", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            searchView.ShowMessage("Recherche impossible : " + ex.Message);
+            status.Text = "Recherche impossible.";
         }
+    }
+
+    private void OpenSearchResult(SearchResult result)
+    {
+        OpenPath(result.FilePath);
+        SelectEditorPosition(result.Line, result.Column);
+        status.Text = $"Résultat ouvert : {Path.GetFileName(result.FilePath)} ({result.Line},{result.Column}).";
     }
 
     private void ReplaceInFiles()
@@ -1860,6 +2531,44 @@ public sealed class Form1 : Form
         status.Text = $"Erreur sélectionnée : ligne {diagnostic.Line}, colonne {diagnostic.Column}";
     }
 
+    private void ApplyBuildDiagnostics(IReadOnlyList<BuildDiagnostic> diagnostics)
+    {
+        var root = workspace ?? Path.GetDirectoryName(PathOf() ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(root)) return;
+        foreach (var page in tabs.TabPages.Cast<TabPage>())
+        {
+            if (PathOf(page) is not { } path || EditorOf(page) is not { } editor) continue;
+            var matches = diagnostics
+                .Where(diagnostic => PathsReferToSameFile(path, diagnostic.File, root))
+                .Select(ToEditorDiagnostic)
+                .ToArray();
+            if (matches.Length > 0) editor.SetDiagnostics(matches);
+        }
+    }
+
+    private static bool PathsReferToSameFile(string openPath, string diagnosticPath, string root)
+    {
+        try
+        {
+            var candidate = Path.IsPathRooted(diagnosticPath)
+                ? diagnosticPath
+                : Path.Combine(root, diagnosticPath);
+            return string.Equals(Path.GetFullPath(openPath), Path.GetFullPath(candidate), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (ArgumentException) { return false; }
+    }
+
+    private static Diagnostic ToEditorDiagnostic(BuildDiagnostic diagnostic) => new()
+    {
+        Code = diagnostic.Code,
+        Message = diagnostic.Message,
+        Severity = diagnostic.Severity,
+        Line = Math.Max(1, diagnostic.Line),
+        Column = Math.Max(1, diagnostic.Column),
+        EndLine = Math.Max(1, diagnostic.Line),
+        EndColumn = Math.Max(diagnostic.Column + 1, diagnostic.Column)
+    };
+
     private static int GetLineStartOffset(string text, int lineNumber)
     {
         if (lineNumber <= 1) return 0;
@@ -1871,6 +2580,84 @@ public sealed class Form1 : Form
             if (currentLine == lineNumber) return i + 1;
         }
         return text.Length;
+    }
+
+    private Panel BuildOutputInputBar()
+    {
+        var bar = new Panel { Dock = DockStyle.Bottom, Height = 34, Padding = new Padding(6, 4, 6, 4), BackColor = Color.FromArgb(30, 33, 40) };
+        var label = new Label { Text = "Entrée (stdin) :", Dock = DockStyle.Left, AutoSize = true, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(0, 4, 6, 0) };
+        outputInputBox = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, Enabled = false };
+        outputInputBox.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.SuppressKeyPress = true;
+            SendOutputBarInput();
+        };
+
+        outputSendButton = new Button { Text = "Envoyer", Dock = DockStyle.Right, Width = 76, FlatStyle = FlatStyle.Flat, Enabled = false };
+        outputSendButton.FlatAppearance.BorderSize = 0;
+        outputSendButton.Click += (_, _) => SendOutputBarInput();
+
+        outputStopButton = new Button { Text = "■ Arrêter", Dock = DockStyle.Right, Width = 84, FlatStyle = FlatStyle.Flat, Enabled = false };
+        outputStopButton.FlatAppearance.BorderSize = 0;
+        outputStopButton.Click += (_, _) => StopCurrentRun();
+
+        outputClearButton = new Button { Text = "Effacer", Dock = DockStyle.Right, Width = 72, FlatStyle = FlatStyle.Flat };
+        outputClearButton.FlatAppearance.BorderSize = 0;
+        outputClearButton.Click += (_, _) =>
+        {
+            output.Clear();
+            diagnosticRanges.Clear();
+            searchRanges.Clear();
+        };
+
+        bar.Controls.Add(outputInputBox);
+        bar.Controls.Add(label);
+        bar.Controls.Add(outputSendButton);
+        bar.Controls.Add(outputStopButton);
+        bar.Controls.Add(outputClearButton);
+        return bar;
+    }
+
+    private void SendOutputBarInput()
+    {
+        if (outputInputBox is null || !scriptRunnerService.IsRunning) return;
+        var text = outputInputBox.Text;
+        outputInputBox.Clear();
+        output.AppendText(text + "\r\n");
+        scriptRunnerService.SendInput(text);
+    }
+
+    private void UpdateScriptControlsState(bool running)
+    {
+        if (outputInputBox is not null) outputInputBox.Enabled = running;
+        if (outputSendButton is not null) outputSendButton.Enabled = running;
+        if (outputStopButton is not null) outputStopButton.Enabled = running;
+    }
+
+    private async Task CompileCurrentNonCSharpAsync(string file)
+    {
+        if (tabs.SelectedTab is not { } page || !SavePage(page)) return;
+        var command = languageRunnerService.ResolveCompile(file);
+        if (command is null)
+        {
+            SelectBottomTab("Sortie");
+            output.Text = $"La compilation séparée n’est pas requise pour {Path.GetExtension(file)}. Utilisez F5 pour exécuter.";
+            status.Text = "Compilation non requise.";
+            return;
+        }
+
+        var missing = languageRunnerService.CheckTools(command).Where(t => !t.IsAvailable).ToArray();
+        if (missing.Length > 0)
+        {
+            SelectBottomTab("Sortie");
+            output.Text = "Compilation impossible : outil(s) manquant(s)\r\n\r\n"
+                + string.Join(Environment.NewLine, missing.Select(tool => $"• {tool.Message}"));
+            status.Text = "Outil manquant.";
+            return;
+        }
+
+        await RunScriptAsync(command, file, isCompileOnly: true);
     }
 
     private async Task RunCurrent()
@@ -1891,11 +2678,13 @@ public sealed class Form1 : Form
             {
                 var previewPath = previewService.CreatePreviewFile(file, editor.Text);
                 Process.Start(new ProcessStartInfo(previewPath) { UseShellExecute = true });
+                SelectBottomTab("Sortie");
                 output.Text = $"Aperçu ouvert dans le navigateur : {previewPath}";
                 status.Text = "Aperçu ouvert.";
             }
             catch (Exception ex)
             {
+                SelectBottomTab("Sortie");
                 output.Text = $"Impossible d’ouvrir l’aperçu : {ex.Message}";
                 status.Text = "Échec de l’aperçu.";
             }
@@ -1903,35 +2692,86 @@ public sealed class Form1 : Form
         }
 
         var command = languageRunnerService.Resolve(file);
-        var (exe, args) = command is null ? ("", "") : (command.Executable, command.Arguments);
-        if (exe.Length == 0)
+        if (command is null)
         {
+            SelectBottomTab("Sortie");
             output.Text = $"Aucun exécuteur configuré pour {ext}.\r\nExtensions prises en charge : {string.Join(", ", languageRunnerService.SupportedExtensions.OrderBy(value => value))}.";
+            status.Text = "Extension non prise en charge.";
             return;
         }
-        var toolStatuses = languageRunnerService.CheckTools(command!);
+
+        var toolStatuses = languageRunnerService.CheckTools(command);
         var missingTools = toolStatuses.Where(tool => !tool.IsAvailable).ToArray();
         if (missingTools.Length > 0)
         {
+            SelectBottomTab("Sortie");
             output.Text = "Exécution impossible : outil(s) manquant(s)\r\n\r\n"
                 + string.Join(Environment.NewLine, missingTools.Select(tool => $"• {tool.Message}"))
-                + "\r\n\r\nInstallez l’outil puis redémarrez KEYCE CODE pour actualiser le PATH.";
+                + "\r\n\r\nInstallez l’outil ou vérifiez Aide → Registre des outils installés.";
             status.Text = "Outil manquant.";
             return;
         }
-        await RunScriptAsync(new LanguageCommand(command!.Language, exe, args), file);
+
+        await RunScriptAsync(command, file);
     }
 
-    private async Task RunScriptAsync(LanguageCommand command, string file)
+    private async Task RunScriptAsync(LanguageCommand command, string file, bool isCompileOnly = false)
     {
-        output.Clear(); output.AppendText($"> {command.Executable} {command.Arguments}\r\n\r\n"); status.Text = "Exécution en cours…";
+        if (scriptRunnerService.IsRunning)
+        {
+            SelectBottomTab("Sortie");
+            status.Text = "Un programme est déjà en cours d’exécution. Arrêtez-le d’abord.";
+            return;
+        }
+
+        SelectBottomTab("Sortie");
+        output.Clear();
+        diagnosticRanges.Clear();
+        searchRanges.Clear();
+        outputViewModel.Diagnostics.Clear();
+        Editor()?.SetDiagnostics([]);
+
+        var actionLabel = isCompileOnly ? "Compilation" : "Exécution";
+        output.AppendText($"> [{command.Language}] {command.Executable} {command.Arguments}\r\n\r\n");
+        status.Text = $"{actionLabel} ({command.Language}) en cours…";
+        UpdateScriptControlsState(running: true);
+
+        var captured = new System.Text.StringBuilder();
+        void Capture(string text, OutputKind _)
+        {
+            lock (captured)
+            {
+                if (captured.Length < 250_000) captured.Append(text);
+            }
+        }
+
+        scriptRunnerService.OutputReceived += Capture;
         try
         {
             var exitCode = await scriptRunnerService.RunAsync(command, Path.GetDirectoryName(file)!);
-            output.AppendText($"\r\n[Terminé avec le code {exitCode}]");
-            status.Text = exitCode == 0 ? "Exécution terminée." : $"Échec (code {exitCode})";
+            output.AppendText($"\r\n[{actionLabel} terminée avec le code {exitCode}]");
+            status.Text = exitCode == 0 ? $"{actionLabel} ({command.Language}) terminée." : $"Échec ({command.Language}, code {exitCode})";
+
+            string allOutput;
+            lock (captured) allOutput = captured.ToString();
+            var diagnostics = BuildDiagnosticParser.Parse(allOutput, file);
+            if (diagnostics.Count > 0)
+            {
+                foreach (var diag in diagnostics)
+                    outputViewModel.Diagnostics.Add(diag);
+                ApplyBuildDiagnostics(diagnostics);
+            }
         }
-        catch (Exception ex) { output.AppendText($"Erreur : {ex.Message}"); status.Text = "Échec de l’exécution"; }
+        catch (Exception ex)
+        {
+            output.AppendText($"Erreur : {ex.Message}");
+            status.Text = $"Échec de l’{actionLabel.ToLowerInvariant()}";
+        }
+        finally
+        {
+            scriptRunnerService.OutputReceived -= Capture;
+            UpdateScriptControlsState(running: false);
+        }
     }
 
     private void ScriptOutputReceived(string text, OutputKind kind)

@@ -167,4 +167,35 @@ public sealed class SettingsServiceTests
             if (directory is not null && Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         }
     }
+
+    [Fact]
+    public void LoadWorkbenchLayout_NormalizesAndPreservesSupportedActivity()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "KeyceCodeSettings", Guid.NewGuid().ToString("N"), "settings.json");
+        try
+        {
+            var service = new SettingsService(path);
+            service.Save(new AppSettings
+            {
+                WorkbenchSidebarWidth = 9999,
+                WorkbenchBottomHeight = 1,
+                WorkbenchSidebarVisible = false,
+                WorkbenchPanelVisible = false,
+                ActiveActivity = "Git"
+            });
+
+            var loaded = service.Load();
+
+            Assert.Equal(520, loaded.WorkbenchSidebarWidth);
+            Assert.Equal(180, loaded.WorkbenchBottomHeight);
+            Assert.False(loaded.WorkbenchSidebarVisible);
+            Assert.False(loaded.WorkbenchPanelVisible);
+            Assert.Equal("Git", loaded.ActiveActivity);
+        }
+        finally
+        {
+            var directory = Path.GetDirectoryName(path);
+            if (directory is not null && Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
 }

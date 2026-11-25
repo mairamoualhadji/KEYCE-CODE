@@ -40,6 +40,7 @@ public sealed class CodeAnalysisServiceTests
         var service = new LearningHintService();
 
         Assert.Contains("point-virgule", service.GetHint("CS1002"), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("traceback", service.GetHint("PYTHON"), StringComparison.OrdinalIgnoreCase);
         Assert.Contains("message", service.GetHint("CS9999"), StringComparison.OrdinalIgnoreCase);
     }
 }

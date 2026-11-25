@@ -18,6 +18,7 @@ public partial class EditorView : WpfUserControl
 {
     private readonly SyntaxHighlightingService highlightingService = new();
     private readonly AutoCompleteService autoCompleteService = new();
+    private readonly DiagnosticLocationService diagnosticLocationService = new();
     private CompletionWindow? completionWindow;
     private string savedText = string.Empty;
     private int indentSize = 4;
@@ -28,7 +29,8 @@ public partial class EditorView : WpfUserControl
     private readonly BraceFoldingStrategy foldingStrategy = new();
     private FoldingManager? foldingManager;
     private IReadOnlyList<DiagnosticMarker> diagnosticMarkers = [];
-    private string commentPrefix = "//";
+    private CommentSyntax commentSyntax = new("//");
+    private string currentExtension = ".cs";
     private TextViewPosition? rectangleAnchor;
 
     public EditorView()
@@ -136,7 +138,7 @@ public partial class EditorView : WpfUserControl
             .ToArray();
         var nonEmpty = lines.Where(line => line.Length > 0).ToArray();
         var uncomment = nonEmpty.Length > 0 && nonEmpty.All(line =>
-            Editor.Document.GetText(line.Offset, line.Length).TrimStart().StartsWith(commentPrefix, StringComparison.Ordinal));
+            Editor.Document.GetText(line.Offset, line.Length).TrimStart().StartsWith(commentSyntax.Prefix, StringComparison.Ordinal));
 
         foreach (var line in lines.Reverse())
         {
@@ -146,14 +148,26 @@ public partial class EditorView : WpfUserControl
             var contentOffset = line.Offset + indentation;
             if (uncomment)
             {
-                var removeLength = commentPrefix.Length;
+                var removeLength = commentSyntax.Prefix.Length;
                 if (contentOffset + removeLength < line.EndOffset && Editor.Document.GetCharAt(contentOffset + removeLength) == ' ')
                     removeLength++;
                 Editor.Document.Remove(contentOffset, Math.Min(removeLength, line.EndOffset - contentOffset));
+                if (commentSyntax.Suffix.Length > 0)
+                {
+                    var updatedLine = Editor.Document.GetLineByNumber(line.LineNumber);
+                    var updatedText = Editor.Document.GetText(updatedLine.Offset, updatedLine.Length).TrimEnd();
+                    if (updatedText.EndsWith(commentSyntax.Suffix, StringComparison.Ordinal))
+                    {
+                        var suffixOffset = updatedLine.Offset + updatedText.Length - commentSyntax.Suffix.Length;
+                        Editor.Document.Remove(suffixOffset, commentSyntax.Suffix.Length);
+                    }
+                }
             }
             else
             {
-                Editor.Document.Insert(contentOffset, commentPrefix + " ");
+                if (commentSyntax.Suffix.Length > 0)
+                    Editor.Document.Insert(line.EndOffset, " " + commentSyntax.Suffix);
+                Editor.Document.Insert(contentOffset, commentSyntax.Prefix + " ");
             }
         }
         UpdateFolding();
@@ -166,21 +180,11 @@ public partial class EditorView : WpfUserControl
         foreach (var diagnostic in diagnostics)
         {
             if (diagnostic.Line <= 0 || diagnostic.Line > Editor.Document.LineCount) continue;
-
-            var startLine = Editor.Document.GetLineByNumber(diagnostic.Line);
-            var start = Math.Clamp(startLine.Offset + Math.Max(0, diagnostic.Column - 1), startLine.Offset, startLine.EndOffset);
-            var end = start + 1;
-            if (diagnostic.EndLine >= diagnostic.Line && diagnostic.EndLine <= Editor.Document.LineCount)
-            {
-                var endLine = Editor.Document.GetLineByNumber(diagnostic.EndLine);
-                end = Math.Clamp(endLine.Offset + Math.Max(0, diagnostic.EndColumn - 1), start, endLine.EndOffset);
-            }
-
-            if (end <= start) end = Math.Min(Editor.Document.TextLength, start + 1);
-            if (end > start)
+            var range = diagnosticLocationService.GetRange(Editor.Text, diagnostic);
+            if (range.Length > 0)
                 markers.Add(new DiagnosticMarker(
-                    start,
-                    end - start,
+                    range.Start,
+                    range.Length,
                     diagnostic.Severity,
                     diagnostic.Line,
                     diagnostic.Code,
@@ -245,12 +249,8 @@ public partial class EditorView : WpfUserControl
     public void ApplyLanguage(string? extension)
     {
         var normalized = extension?.Trim().ToLowerInvariant();
-        commentPrefix = normalized switch
-        {
-            ".py" or ".ps1" or ".rb" or ".sh" => "#",
-            ".html" or ".htm" or ".xml" or ".xaml" => "<!--",
-            _ => "//"
-        };
+        currentExtension = string.IsNullOrWhiteSpace(normalized) ? ".cs" : normalized;
+        commentSyntax = CommentSyntaxService.ForExtension(normalized);
         highlightingService.Apply(Editor, extension);
         UpdateFolding();
     }
@@ -358,7 +358,7 @@ public partial class EditorView : WpfUserControl
     private void ShowCompletion()
     {
         completionWindow?.Close();
-        var suggestions = autoCompleteService.GetCompletionItems(Editor.Text, Editor.CaretOffset);
+        var suggestions = autoCompleteService.GetCompletionItems(Editor.Text, Editor.CaretOffset, currentExtension);
         if (suggestions.Count == 0) return;
         completionWindow = new CompletionWindow(Editor.TextArea);
         foreach (var suggestion in suggestions)
@@ -470,7 +470,7 @@ public partial class EditorView : WpfUserControl
             foreach (var marker in markers)
             {
                 var segment = new TextSegment { StartOffset = marker.StartOffset, Length = marker.Length };
-                var color = marker.Severity.Equals("Warning", StringComparison.OrdinalIgnoreCase)
+                var color = marker.Severity.Equals("warning", StringComparison.OrdinalIgnoreCase)
                     ? System.Windows.Media.Colors.Gold
                     : System.Windows.Media.Colors.Tomato;
                 var pen = new System.Windows.Media.Pen(new System.Windows.Media.SolidColorBrush(color), 1.4);
@@ -519,7 +519,7 @@ public partial class EditorView : WpfUserControl
                 var bottom = visualLine.GetTextLineVisualYPosition(textLine, VisualYPosition.TextBottom) - TextView.ScrollOffset.Y;
                 if (bottom < 0 || top > ActualHeight) continue;
 
-                var color = marker.Severity.Equals("Warning", StringComparison.OrdinalIgnoreCase)
+                var color = marker.Severity.Equals("warning", StringComparison.OrdinalIgnoreCase)
                     ? System.Windows.Media.Colors.Gold
                     : System.Windows.Media.Colors.Tomato;
                 var brush = new System.Windows.Media.SolidColorBrush(color);

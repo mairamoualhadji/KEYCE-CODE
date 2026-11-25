@@ -26,7 +26,11 @@ internal sealed class ProcessSession : IDisposable
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     }
 
-    public ProcessSession(string fileName, string arguments, string workingDirectory)
+    public ProcessSession(
+        string fileName,
+        string arguments,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string>? environmentOverrides = null)
     {
         var encoding = GetConsoleEncoding();
 
@@ -49,6 +53,12 @@ internal sealed class ProcessSession : IDisposable
         _process.StartInfo.Environment["DOTNET_NOLOGO"] = "1";
         _process.StartInfo.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
         _process.StartInfo.Environment["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] = "1";
+
+        if (environmentOverrides is not null)
+        {
+            foreach (var (key, value) in environmentOverrides)
+                _process.StartInfo.Environment[key] = value;
+        }
     }
 
     /// <summary>Démarre le processus et attend sa fin. Renvoie le code de sortie.</summary>
@@ -65,8 +75,10 @@ internal sealed class ProcessSession : IDisposable
         try
         {
             await _process.WaitForExitAsync();
-            // Laisse 2 s pour vider les derniers caractères des flux.
-            await Task.WhenAny(pumps, Task.Delay(2000));
+            // WaitForExitAsync ne garantit pas que les lecteurs asynchrones ont
+            // déjà traité les derniers octets. Attendre les deux EOF évite de
+            // perdre la sortie des commandes très rapides (cmd /c echo, etc.).
+            await pumps;
             return _process.ExitCode;
         }
         finally

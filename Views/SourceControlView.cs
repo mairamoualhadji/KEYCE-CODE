@@ -16,12 +16,18 @@ public sealed class SourceControlView : UserControl
     private readonly ToolStripButton stageButton = new("Indexer") { Enabled = false };
     private readonly ToolStripButton unstageButton = new("Désindexer") { Enabled = false };
     private readonly ToolStripButton diffButton = new("Diff") { Enabled = false };
+    private readonly ToolStripButton openConflictButton = new("Ouvrir le conflit") { Enabled = false };
+    private readonly ToolStripButton oursButton = new("Garder le nôtre") { Enabled = false };
+    private readonly ToolStripButton theirsButton = new("Garder l’autre") { Enabled = false };
+    private readonly ToolStripButton resolvedButton = new("Marquer résolu") { Enabled = false };
 
     public event Action? RefreshRequested;
     public event Action? CommitRequested;
     public event Action<string>? StageRequested;
     public event Action<string>? UnstageRequested;
     public event Action<string, bool>? DiffRequested;
+    public event Action<string>? ConflictFileRequested;
+    public event Action<string, GitConflictResolution>? ConflictResolutionRequested;
 
     public SourceControlView()
     {
@@ -33,7 +39,11 @@ public sealed class SourceControlView : UserControl
         files.SelectedIndexChanged += (_, _) => UpdateButtons();
         files.DoubleClick += (_, _) =>
         {
-            if (SelectedFile is { } selected) DiffRequested?.Invoke(selected.Path, selected.IndexStatus != " ");
+            if (SelectedFile is { } selected)
+            {
+                if (selected.IsConflict) ConflictFileRequested?.Invoke(selected.Path);
+                else DiffRequested?.Invoke(selected.Path, selected.IndexStatus != " ");
+            }
         };
 
         var actions = new ToolStrip { Dock = DockStyle.Top, GripStyle = ToolStripGripStyle.Hidden, BackColor = Color.FromArgb(30, 33, 40), ForeColor = Color.Gainsboro, Renderer = new ToolStripProfessionalRenderer(new DarkColors()) };
@@ -42,9 +52,13 @@ public sealed class SourceControlView : UserControl
         stageButton.Click += (_, _) => { if (SelectedFile is { } file) StageRequested?.Invoke(file.Path); };
         unstageButton.Click += (_, _) => { if (SelectedFile is { } file) UnstageRequested?.Invoke(file.Path); };
         diffButton.Click += (_, _) => { if (SelectedFile is { } file) DiffRequested?.Invoke(file.Path, file.IndexStatus != " "); };
+        openConflictButton.Click += (_, _) => { if (SelectedFile is { IsConflict: true } file) ConflictFileRequested?.Invoke(file.Path); };
+        oursButton.Click += (_, _) => { if (SelectedFile is { IsConflict: true } file) ConflictResolutionRequested?.Invoke(file.Path, GitConflictResolution.Ours); };
+        theirsButton.Click += (_, _) => { if (SelectedFile is { IsConflict: true } file) ConflictResolutionRequested?.Invoke(file.Path, GitConflictResolution.Theirs); };
+        resolvedButton.Click += (_, _) => { if (SelectedFile is { IsConflict: true } file) ConflictResolutionRequested?.Invoke(file.Path, GitConflictResolution.MarkResolved); };
         var commit = new ToolStripButton("Commit") { ToolTipText = "Créer un commit avec les changements indexés" };
         commit.Click += (_, _) => CommitRequested?.Invoke();
-        actions.Items.AddRange([refresh, new ToolStripSeparator(), stageButton, unstageButton, diffButton, new ToolStripSeparator(), commit]);
+        actions.Items.AddRange([refresh, new ToolStripSeparator(), stageButton, unstageButton, diffButton, openConflictButton, oursButton, theirsButton, resolvedButton, new ToolStripSeparator(), commit]);
 
         var status = new StatusStrip { Dock = DockStyle.Bottom, BackColor = Color.FromArgb(30, 33, 40), ForeColor = Color.Silver };
         status.Items.Add(countLabel);
@@ -70,7 +84,10 @@ public sealed class SourceControlView : UserControl
     public void ApplySnapshot(GitStatusSnapshot snapshot)
     {
         repositoryLabel.Text = "CONTRÔLE DE CODE SOURCE";
-        branchLabel.Text = $"Branche : {snapshot.Branch}";
+        var conflicts = snapshot.Files.Count(file => file.IsConflict);
+        branchLabel.Text = conflicts == 0
+            ? $"Branche : {snapshot.Branch}"
+            : $"Branche : {snapshot.Branch} • {conflicts} conflit(s) à résoudre";
         files.BeginUpdate();
         try
         {
@@ -80,7 +97,7 @@ public sealed class SourceControlView : UserControl
             foreach (var file in snapshot.Files.OrderBy(item => item.Path, StringComparer.OrdinalIgnoreCase))
             {
                 bool isStaged = file.IndexStatus != " " && file.IndexStatus != "?";
-                var item = new ListViewItem(DisplayStatus(file)) { Tag = file, ForeColor = isStaged ? Color.LightGreen : Color.Khaki, Group = isStaged ? staged : working };
+                var item = new ListViewItem(DisplayStatus(file)) { Tag = file, ForeColor = file.IsConflict ? Color.OrangeRed : (isStaged ? Color.LightGreen : Color.Khaki), Group = isStaged ? staged : working };
                 item.SubItems.Add(file.Path);
                 files.Items.Add(item);
             }
@@ -96,6 +113,10 @@ public sealed class SourceControlView : UserControl
         stageButton.Enabled = selected is not null && (selected.WorkTreeStatus != " " || selected.IndexStatus == "?");
         unstageButton.Enabled = selected is not null && selected.IndexStatus != " " && selected.IndexStatus != "?";
         diffButton.Enabled = selected is not null;
+        openConflictButton.Enabled = selected?.IsConflict == true;
+        oursButton.Enabled = selected?.IsConflict == true;
+        theirsButton.Enabled = selected?.IsConflict == true;
+        resolvedButton.Enabled = selected?.IsConflict == true;
     }
 
     private static string DisplayStatus(GitFileStatus file) => file.IndexStatus == "?" ? "?" : $"{file.IndexStatus}{file.WorkTreeStatus}";

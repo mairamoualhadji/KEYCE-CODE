@@ -31,7 +31,7 @@
 
     <!-- Pas de sélection/surbrillance sur les lignes -->
     <Style x:Key="ConsoleItemStyle" TargetType="ListBoxItem">
-        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Focusable" Value="True"/>
         <Setter Property="Padding" Value="0"/>
         <Setter Property="Template">
             <Setter.Value>

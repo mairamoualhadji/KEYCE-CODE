@@ -60,6 +60,23 @@ public sealed class TerminalServiceTests
     }
 
     [Fact]
+    public async Task Terminal_UsesSafeBackendUnlessConPtyIsExplicitlyEnabled()
+    {
+        var previous = Environment.GetEnvironmentVariable("KEYCE_ENABLE_CONPTY");
+        try
+        {
+            Environment.SetEnvironmentVariable("KEYCE_ENABLE_CONPTY", null);
+            using var service = new TerminalService(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+            Assert.Equal(0, await service.ExecuteAsync("echo KEYCE_BACKEND"));
+            Assert.Equal("Redirection standard", service.BackendName);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("KEYCE_ENABLE_CONPTY", previous);
+        }
+    }
+
+    [Fact]
     public async Task SetWorkingDirectory_PersistsInCmdSession()
     {
         var root = Path.Combine(Path.GetTempPath(), "KeyceTerminalTests", Guid.NewGuid().ToString("N"));
@@ -154,6 +171,17 @@ public sealed class TerminalServiceTests
         var exitCode = await running;
 
         Assert.NotEqual(0, exitCode);
+        Assert.False(service.IsRunning);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ReturnsNonZeroForACommandError()
+    {
+        using var service = new TerminalService(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
+        var exitCode = await service.ExecuteAsync("cmd /c exit 7");
+
+        Assert.Equal(7, exitCode);
         Assert.False(service.IsRunning);
     }
 

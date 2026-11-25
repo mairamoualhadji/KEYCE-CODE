@@ -34,7 +34,9 @@ WPF (AvalonEdit, terminal, compilation et assistant) sont hébergées avec
 - indentation automatique et fermeture des parenthèses, crochets, accolades et
   guillemets ;
 - mini-carte de navigation ;
-- auto-complétion C# (`Ctrl+Espace`) ;
+- auto-complétion contextuelle (`Ctrl+Espace`) pour C#, Python, JavaScript/
+  TypeScript/JSX/TSX, PHP, Java, Go, Rust, SQL, HTML/CSS, JSON/YAML,
+  Markdown, PowerShell, Bash et Batch ;
 - recherche, remplacement, navigation vers une ligne et recherche dans les
   fichiers ;
 - remplacement global écrit les fichiers de façon atomique et resynchronise les

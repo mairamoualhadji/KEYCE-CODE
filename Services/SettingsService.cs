@@ -96,6 +96,11 @@ public sealed class SettingsService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Take(20)
             .ToList();
+        settings.WorkbenchSidebarWidth = Math.Clamp(settings.WorkbenchSidebarWidth, 180, 520);
+        settings.WorkbenchBottomHeight = Math.Clamp(settings.WorkbenchBottomHeight, 180, 700);
+        settings.ActiveActivity = settings.ActiveActivity is "Explorer" or "Recherche" or "Git" or "Exécuter" or "Extensions" or "IA"
+            ? settings.ActiveActivity
+            : "Explorer";
         if (settings.ExamMode) settings.LearningMode = false;
         return settings;
     }

@@ -6,6 +6,17 @@ public sealed class LanguageRunnerService
 {
     private readonly ToolDetectionService toolDetectionService = new();
     private static readonly Lazy<string?> VisualStudioVcVars = new(FindVisualStudioVcVars);
+    private static readonly Lazy<string?> GitBash = new(FindGitBash);
+    private static readonly Lazy<string?> Lua = new(() => FindTool("lua.exe", "Lua"));
+    private static readonly Lazy<string?> Ruby = new(() => FindTool("ruby.exe", "Ruby"));
+    private static readonly Lazy<string?> Perl = new(() =>
+        FindTool("perl.exe", "Strawberry")
+        ?? new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "usr", "bin", "perl.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Git", "usr", "bin", "perl.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Git", "usr", "bin", "perl.exe")
+        }.FirstOrDefault(File.Exists));
     private static readonly IReadOnlyDictionary<string, string> Names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         [".py"] = "Python", [".js"] = "JavaScript", [".mjs"] = "JavaScript", [".php"] = "PHP",
@@ -16,6 +27,66 @@ public sealed class LanguageRunnerService
     };
 
     public IReadOnlyCollection<string> SupportedExtensions => Names.Keys.ToArray();
+
+    /// <summary>
+    /// Résout une commande de vérification ou de compilation seule (sans exécuter le binaire produit)
+    /// pour les langages pris en charge hors C#/.NET.
+    /// </summary>
+    public LanguageCommand? ResolveCompile(string filePath)
+    {
+        var fullPath = Path.GetFullPath(filePath);
+        var extension = Path.GetExtension(fullPath);
+        if (!Names.TryGetValue(extension, out var language)) return null;
+        var quoted = Quote(fullPath);
+
+        if (extension.Equals(".c", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".cpp", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".cc", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".cxx", StringComparison.OrdinalIgnoreCase))
+        {
+            var isC = extension.Equals(".c", StringComparison.OrdinalIgnoreCase);
+            var outputPath = CreateTemporaryExecutablePath(fullPath);
+            var output = Quote(outputPath);
+            var vcvars = VisualStudioVcVars.Value;
+            if (vcvars is not null)
+            {
+                var objectPath = Quote(Path.ChangeExtension(outputPath, ".obj"));
+                var flags = isC ? string.Empty : "/EHsc ";
+                return new LanguageCommand(language, "cmd",
+                    $"/d /c call {Quote(vcvars)} && cl /nologo {flags}{quoted} /Fe:{output} /Fo:{objectPath}",
+                    [vcvars]);
+            }
+
+            var compiler = isC ? "gcc" : "g++";
+            return new LanguageCommand(language, compiler, $"{quoted} -o {output}", [compiler]);
+        }
+
+        if (extension.Equals(".rs", StringComparison.OrdinalIgnoreCase))
+        {
+            var outputPath = CreateTemporaryExecutablePath(fullPath);
+            return new LanguageCommand(language, "rustc", $"{quoted} -o {Quote(outputPath)}", ["rustc"]);
+        }
+
+        if (extension.Equals(".java", StringComparison.OrdinalIgnoreCase))
+        {
+            var classPath = Quote(Path.GetDirectoryName(fullPath)!);
+            return new LanguageCommand(language, "javac", $"-d {classPath} {quoted}", ["javac"]);
+        }
+
+        if (extension.Equals(".go", StringComparison.OrdinalIgnoreCase))
+        {
+            var outputPath = CreateTemporaryExecutablePath(fullPath);
+            return new LanguageCommand(language, "go", $"build -o {Quote(outputPath)} {quoted}", ["go"]);
+        }
+
+        return extension.ToLowerInvariant() switch
+        {
+            ".py" => new LanguageCommand(language, "python", $"-m py_compile {quoted}", ["python"]),
+            ".php" => new LanguageCommand(language, "php", $"-l {quoted}", ["php"]),
+            ".js" or ".mjs" => new LanguageCommand(language, "node", $"--check {quoted}", ["node"]),
+            _ => null
+        };
+    }
 
     public LanguageCommand? Resolve(string filePath)
     {
@@ -44,14 +115,14 @@ public sealed class LanguageRunnerService
             ".py" => ("python", quoted),
             ".js" or ".mjs" => ("node", quoted),
             ".php" => ("php", quoted),
-            ".rb" => ("ruby", quoted),
-            ".pl" => ("perl", quoted),
-            ".lua" => ("lua", quoted),
+            ".rb" => (Ruby.Value ?? "ruby", quoted),
+            ".pl" => (Perl.Value ?? "perl", quoted),
+            ".lua" => (Lua.Value ?? "lua", quoted),
             ".go" => ("go", "run " + quoted),
             ".java" => CompileAndRunJava(fullPath),
             ".ps1" => ("powershell", $"-NoProfile -ExecutionPolicy Bypass -File {quoted}"),
             ".bat" or ".cmd" => ("cmd", $"/c {quoted}"),
-            ".sh" => ("bash", quoted),
+            ".sh" => (GitBash.Value ?? "bash", quoted),
             ".ts" or ".tsx" => ("node", $"--experimental-strip-types {quoted}"),
             _ => throw new InvalidOperationException("Extension non prise en charge.")
         };
@@ -126,6 +197,39 @@ public sealed class LanguageRunnerService
         }
 
         return null;
+    }
+
+    private static string? FindGitBash()
+    {
+        var candidates = new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "bin", "bash.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Git", "bin", "bash.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Git", "bin", "bash.exe")
+        };
+
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
+    private static string? FindTool(string executable, string directoryHint)
+    {
+        var candidates = new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", directoryHint, executable),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", directoryHint, "bin", executable),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), directoryHint, executable),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), directoryHint, "bin", executable),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), directoryHint, executable),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), directoryHint, "bin", executable),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), directoryHint, executable),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), directoryHint, "bin", executable),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), directoryHint, "perl", "bin", executable),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), directoryHint, "perl", "bin", executable),
+            Path.Combine(Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\", "Ruby33-x64", "bin", executable),
+            Path.Combine(Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\", "Strawberry", "perl", "bin", executable)
+        };
+
+        return candidates.FirstOrDefault(File.Exists);
     }
 
     private static (string Executable, string Arguments) CompileAndRunJava(string sourcePath)

@@ -39,9 +39,17 @@ public sealed class GitHubAccountService
         output.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries)
             .Select(line => line.Trim())
             .Where(line => !string.IsNullOrWhiteSpace(line))
+            .Where(line => !LooksSensitive(line))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Select(login => new GitHubAccount(login))
             .ToArray();
+
+    private static bool LooksSensitive(string value) =>
+        value.Contains("token", StringComparison.OrdinalIgnoreCase)
+        || value.Contains("password", StringComparison.OrdinalIgnoreCase)
+        || value.Contains("oauth", StringComparison.OrdinalIgnoreCase)
+        || value.Contains("ghp_", StringComparison.OrdinalIgnoreCase)
+        || value.Contains("github_pat_", StringComparison.OrdinalIgnoreCase);
 
     private static async Task<CommandResult> RunAsync(IReadOnlyList<string> arguments, bool redirectOutput, CancellationToken cancellationToken)
     {
@@ -68,14 +76,40 @@ public sealed class GitHubAccountService
 
         if (!redirectOutput)
         {
-            await process.WaitForExitAsync(cancellationToken);
-            return new CommandResult(process.ExitCode, string.Empty, string.Empty);
+            try
+            {
+                await process.WaitForExitAsync(cancellationToken);
+                return new CommandResult(process.ExitCode, string.Empty, string.Empty);
+            }
+            catch (OperationCanceledException)
+            {
+                TryKill(process);
+                throw;
+            }
         }
 
-        var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var error = process.StandardError.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken);
-        return new CommandResult(process.ExitCode, await output, await error);
+        try
+        {
+            var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var error = process.StandardError.ReadToEndAsync(cancellationToken);
+            await process.WaitForExitAsync(cancellationToken);
+            return new CommandResult(process.ExitCode, await output, await error);
+        }
+        catch (OperationCanceledException)
+        {
+            TryKill(process);
+            throw;
+        }
+    }
+
+    private static void TryKill(Process process)
+    {
+        try
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException) { }
+        catch (NotSupportedException) { }
     }
 
     private sealed record CommandResult(int ExitCode, string Output, string Error);

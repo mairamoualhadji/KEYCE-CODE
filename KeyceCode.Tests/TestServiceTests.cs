@@ -33,4 +33,27 @@ public sealed class TestServiceTests
             directory.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public void ParseDiagnosticsFromOutput_ReturnsClickableLocations()
+    {
+        var diagnostics = TestService.ParseDiagnosticsFromOutput(
+            "Tests/Example.cs(12,7): error CS1002: ; expected\r\nTests/Example.cs(20,3): warning CS0168: unused variable\r\n");
+
+        Assert.Equal(2, diagnostics.Count);
+        Assert.Equal("Tests/Example.cs", diagnostics[0].File);
+        Assert.Equal(12, diagnostics[0].Line);
+        Assert.Equal(7, diagnostics[0].Column);
+        Assert.True(diagnostics[0].IsError);
+        Assert.False(diagnostics[1].IsError);
+    }
+
+    [Fact]
+    public async Task RunAsync_CancellationStopsTheTestProcess()
+    {
+        var project = new TestService().ResolveTestProject(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "KeyceCode.Tests"));
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(25));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new TestService().RunAsync(project, cancellation.Token));
+    }
 }

@@ -32,4 +32,31 @@ public sealed class DebuggerServiceTests
             directory.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public void GetAdapterStatusAlwaysExplainsTheCurrentAdapterState()
+    {
+        var status = new DebuggerService().GetAdapterStatus();
+
+        Assert.False(string.IsNullOrWhiteSpace(status));
+        Assert.Contains("vsdbg", status, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void NewDebuggerHasNoCrashError()
+    {
+        Assert.Null(new DebuggerService().LastError);
+    }
+
+    [Fact]
+    public async Task StartAsync_WithMissingAdapterFailsImmediatelyWithActionableMessage()
+    {
+        var service = new DebuggerService { PreferredAdapterPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".exe") };
+
+        var exception = await Assert.ThrowsAsync<FileNotFoundException>(() =>
+            service.StartAsync("missing-program.dll", Environment.CurrentDirectory, []));
+
+        Assert.True(exception.Message.Contains("vsdbg", StringComparison.OrdinalIgnoreCase) ||
+                    exception.Message.Contains("Programme", StringComparison.OrdinalIgnoreCase));
+    }
 }

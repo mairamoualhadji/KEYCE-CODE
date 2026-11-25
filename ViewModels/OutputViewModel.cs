@@ -153,6 +153,9 @@ public sealed class OutputViewModel : ViewModelBase
     /// <summary>Double-clic sur une erreur : l'éditeur peut ouvrir le fichier et aller à la ligne.</summary>
     public event Action<BuildDiagnostic>? DiagnosticActivated;
 
+    /// <summary>Notifie la fenêtre principale pour afficher aussi les diagnostics sous l’éditeur.</summary>
+    public event Action<IReadOnlyList<BuildDiagnostic>>? DiagnosticsUpdated;
+
     /// <summary>Arrête le programme en cours (à appeler aussi à la fermeture de l'application).</summary>
     public void Stop()
     {
@@ -191,6 +194,7 @@ public sealed class OutputViewModel : ViewModelBase
                 if (LearningMode)
                     Log.AppendLine($"Piste pour {d.Code} : {_learningHints.GetHint(d.Code)}", OutputKind.Info);
             }
+            DiagnosticsUpdated?.Invoke(result.Diagnostics);
             int errors = result.Diagnostics.Count(d => d.IsError);
 
             if (result.WasStopped)

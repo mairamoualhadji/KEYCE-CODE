@@ -40,6 +40,29 @@ public sealed class ProjectService
         return project;
     }
 
+    /// <summary>
+    /// Ouvre n'importe quel dossier comme workspace (C, C++, Python, JS, Java, Go, Rust, C#, etc.),
+    /// même s'il ne contient aucun fichier .sln, .slnx ou .csproj.
+    /// </summary>
+    public Project OpenWorkspace(string directoryPath)
+    {
+        if (string.IsNullOrWhiteSpace(directoryPath))
+            throw new ArgumentException("Le chemin du dossier est obligatoire.", nameof(directoryPath));
+
+        var root = Path.GetFullPath(directoryPath.Trim());
+        if (!Directory.Exists(root))
+            throw new DirectoryNotFoundException($"Dossier de workspace introuvable : {root}");
+
+        var project = new Project
+        {
+            Name = Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
+            RootPath = root,
+            EntryFilePath = FindProjectFile(root)
+        };
+        AddChildren(project.Files, root);
+        return project;
+    }
+
     public void Refresh(Project project)
     {
         project.Files.Clear();

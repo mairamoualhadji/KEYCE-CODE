@@ -19,4 +19,9 @@ public sealed class AppSettings
     public List<string> RecentProjects { get; set; } = [];
     public string? LastWorkspace { get; set; }
     public List<string> OpenFiles { get; set; } = [];
+    public int WorkbenchSidebarWidth { get; set; } = 260;
+    public int WorkbenchBottomHeight { get; set; } = 260;
+    public bool WorkbenchSidebarVisible { get; set; } = true;
+    public bool WorkbenchPanelVisible { get; set; } = true;
+    public string ActiveActivity { get; set; } = "Explorer";
 }

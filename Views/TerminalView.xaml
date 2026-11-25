@@ -21,6 +21,13 @@
         <!-- En-tête du terminal -->
         <DockPanel Grid.Row="0" Margin="6">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <ComboBox ItemsSource="{Binding Tasks}"
+                          SelectedItem="{Binding SelectedTask, UpdateSourceTrigger=PropertyChanged}"
+                          DisplayMemberPath="Name"
+                          Width="150"
+                          Margin="0,0,6,0"
+                          ToolTip="Tâche du workspace" />
+                <Button Content="▶ Tâche" Command="{Binding RunTaskCommand}" Style="{StaticResource ConsoleButtonStyle}" Margin="0,0,6,0"/>
                 <ComboBox ItemsSource="{Binding ShellProfiles}"
                           SelectedItem="{Binding ShellProfile, UpdateSourceTrigger=PropertyChanged}"
                           Width="110"
@@ -38,6 +45,7 @@
                  Grid.Row="1"
                  Background="#1E1E1E"
                  BorderThickness="0"
+                 SelectionMode="Extended"
                  ItemsSource="{Binding Log.Lines}"
                  ItemTemplate="{StaticResource ConsoleLineTemplate}"
                  ItemContainerStyle="{StaticResource ConsoleItemStyle}"

@@ -35,6 +35,8 @@ public sealed class SyntaxHighlightingService
             [".html"] = "HTML",
             [".htm"] = "HTML",
             [".css"] = "CSS",
+            [".scss"] = "CSS",
+            [".less"] = "CSS",
             [".json"] = "Json",
             [".xml"] = "XML",
             [".py"] = "Python",
@@ -43,6 +45,7 @@ public sealed class SyntaxHighlightingService
             [".sql"] = "TSQL",
             [".md"] = "MarkDown",
             [".ps1"] = "PowerShell",
+            [".psm1"] = "PowerShell",
             [".sh"] = "Bash"
         };
 

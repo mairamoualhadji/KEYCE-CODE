@@ -10,13 +10,15 @@ public sealed class ConsoleLine : INotifyPropertyChanged
 {
     private string _text;
 
-    public ConsoleLine(OutputKind kind, string text)
+    public ConsoleLine(OutputKind kind, string text, BuildDiagnostic? diagnostic = null)
     {
         Kind = kind;
         _text = text;
+        Diagnostic = diagnostic;
     }
 
     public OutputKind Kind { get; }
+    public BuildDiagnostic? Diagnostic { get; }
 
     public string Text
     {
@@ -83,6 +85,14 @@ public sealed class ConsoleBuffer
     }
 
     public void AppendLine(string text, OutputKind kind) => Append(text + "\n", kind);
+
+    public void AppendDiagnostic(BuildDiagnostic diagnostic)
+    {
+        Lines.Add(new ConsoleLine(OutputKind.Error,
+            $"{diagnostic.Severity} {diagnostic.Code} | {diagnostic.File}({diagnostic.Line},{diagnostic.Column}) : {diagnostic.Message}",
+            diagnostic));
+        Trim();
+    }
 
     /// <summary>Affiche ce que l'utilisateur a tapé (à la suite du prompt s'il y en a un).</summary>
     public void AppendInput(string text)

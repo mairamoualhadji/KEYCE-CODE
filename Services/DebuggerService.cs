@@ -20,10 +20,12 @@ public sealed class DebuggerService : IAsyncDisposable
     private readonly List<DebugFrame> currentFrames = new();
     private IReadOnlyList<DebugBreakpoint> activeBreakpoints = [];
     private string? debugProgramPath;
+    private volatile bool stopping;
 
     public event Action<string>? OutputReceived;
     public event Action<DebugSnapshot>? SnapshotUpdated;
     public bool IsRunning => adapter is { HasExited: false };
+    public string? LastError { get; private set; }
     public string? PreferredAdapterPath { get; set; }
 
     public string? FindAdapter()
@@ -34,6 +36,8 @@ public sealed class DebuggerService : IAsyncDisposable
         var candidates = new[]
         {
             Environment.GetEnvironmentVariable("KEYCE_VSDBG_PATH"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".vsdbg", "vsdbg.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet", "tools", "vsdbg.exe"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Microsoft Visual Studio", "18", "Community", "Common7", "IDE", "vsdbg", "vsdbg.exe"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Microsoft Visual Studio", "2022", "Community", "Common7", "IDE", "vsdbg", "vsdbg.exe")
         };
@@ -62,9 +66,19 @@ public sealed class DebuggerService : IAsyncDisposable
         return null;
     }
 
+    public string GetAdapterStatus()
+    {
+        var path = FindAdapter();
+        return path is null
+            ? "vsdbg.exe est introuvable. Installez Visual Studio/Build Tools avec le débogueur .NET, ou renseignez KEYCE_VSDBG_PATH dans les paramètres."
+            : $"vsdbg.exe détecté : {path}";
+    }
+
     public async Task StartAsync(string program, string workingDirectory, IReadOnlyList<DebugBreakpoint> breakpoints, CancellationToken cancellationToken = default)
     {
         if (IsRunning) throw new InvalidOperationException("Un débogage est déjà en cours.");
+        LastError = null;
+        stopping = false;
         var adapterPath = FindAdapter() ?? throw new FileNotFoundException("vsdbg.exe est introuvable. Installez Visual Studio ou renseignez son chemin dans les paramètres.");
         if (!File.Exists(program)) throw new FileNotFoundException("Programme à déboguer introuvable.", program);
         activeBreakpoints = breakpoints.ToArray();
@@ -82,13 +96,23 @@ public sealed class DebuggerService : IAsyncDisposable
             },
             EnableRaisingEvents = true
         };
-        adapter.Exited += (_, _) => OutputReceived?.Invoke("Débogage terminé.\r\n");
-        if (!adapter.Start()) throw new InvalidOperationException("Impossible de démarrer vsdbg.");
-        input = adapter.StandardInput;
+        adapter.Exited += (_, _) =>
+        {
+            if (stopping)
+                OutputReceived?.Invoke("Débogage terminé.\r\n");
+            else
+            {
+                LastError = "vsdbg.exe s’est arrêté de manière inattendue. Vérifiez le projet, le runtime .NET et la version de vsdbg.";
+                OutputReceived?.Invoke("Débogueur arrêté inopinément : " + LastError + "\r\n");
+                FailPendingRequests(new InvalidOperationException(LastError));
+            }
+        };
         handshakeCompleted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         initializeCompleted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         initializedEvent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         configurationCompleted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!adapter.Start()) throw new InvalidOperationException("Impossible de démarrer vsdbg.");
+        input = adapter.StandardInput;
         _ = ReadMessagesAsync(adapter.StandardOutput.BaseStream, cancellationToken);
         _ = ReadErrorsAsync(adapter.StandardError, cancellationToken);
         try
@@ -126,6 +150,7 @@ public sealed class DebuggerService : IAsyncDisposable
     {
         var current = adapter;
         if (current is null) return;
+        stopping = true;
         try { await SendAsync("disconnect", new { terminateDebuggee = true, restart = false }); }
         catch { }
         try
@@ -344,6 +369,14 @@ public sealed class DebuggerService : IAsyncDisposable
         try { while (!cancellationToken.IsCancellationRequested && await reader.ReadLineAsync(cancellationToken) is { } line) OutputReceived?.Invoke(line + "\r\n"); }
         catch (OperationCanceledException) { }
         catch (IOException) { }
+    }
+
+    private void FailPendingRequests(Exception exception)
+    {
+        handshakeCompleted?.TrySetException(exception);
+        initializeCompleted?.TrySetException(exception);
+        initializedEvent?.TrySetException(exception);
+        configurationCompleted?.TrySetException(exception);
     }
 
     private static string? SignHandshake(string challenge)

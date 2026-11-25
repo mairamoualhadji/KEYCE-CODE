@@ -10,7 +10,7 @@ namespace KeyceCode.Services;
 /// Chaque commande est suivie d'un marqueur interne afin de connaître son code
 /// de sortie sans recréer un shell et sans perdre son état (cd, set, etc.).
 /// </summary>
-internal sealed class InteractiveShellSession : IDisposable
+internal sealed class InteractiveShellSession : IShellSession
 {
     private const string ExitMarker = "__KEYCE_CODE_EXIT_";
     private readonly Process process;
@@ -49,6 +49,7 @@ internal sealed class InteractiveShellSession : IDisposable
         process.StartInfo.Environment["DOTNET_NOLOGO"] = "1";
         process.StartInfo.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
         process.StartInfo.Environment["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] = "1";
+        process.StartInfo.Environment["PATH"] = ToolDetectionService.BuildEffectivePath();
         process.Start();
         _ = PumpOutputAsync(process.StandardOutput, OutputKind.StdOut);
         _ = PumpOutputAsync(process.StandardError, OutputKind.StdErr);

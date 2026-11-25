@@ -7,11 +7,21 @@ namespace KeyceCode.ViewModels;
 public sealed class TerminalViewModel : ViewModelBase
 {
     private readonly TerminalService _terminal;
+    private readonly WorkspaceTaskService _taskService = new();
     private readonly List<string> _history = new();
     private int _historyIndex;
     private string _inputText = "";
     private string _shellProfile = "cmd";
     private bool _isBusy;
+    private bool _isTaskBusy;
+    private CancellationTokenSource? _taskCancellation;
+    private string? _workspacePath;
+    private IReadOnlyList<WorkspaceTask> _tasks = [];
+    private WorkspaceTask? _selectedTask;
+
+    public event Action<BuildDiagnostic>? DiagnosticActivated;
+
+    public void ActivateDiagnostic(BuildDiagnostic diagnostic) => DiagnosticActivated?.Invoke(diagnostic);
 
     public TerminalViewModel(string? initialDirectory = null)
     {
@@ -25,6 +35,7 @@ public sealed class TerminalViewModel : ViewModelBase
         ClearCommand = new RelayCommand(Log.Clear);
         HistoryUpCommand = new RelayCommand(HistoryUp);
         HistoryDownCommand = new RelayCommand(HistoryDown);
+        RunTaskCommand = new RelayCommand(() => _ = RunTaskAsync(), () => SelectedTask is not null && !IsTaskBusy);
 
         Log.AppendLine("Terminal KEYCE CODE — tapez une commande (ex. dotnet --version).", OutputKind.Info);
     }
@@ -36,6 +47,25 @@ public sealed class TerminalViewModel : ViewModelBase
     public RelayCommand ClearCommand { get; }
     public RelayCommand HistoryUpCommand { get; }
     public RelayCommand HistoryDownCommand { get; }
+    public RelayCommand RunTaskCommand { get; }
+
+    public IReadOnlyList<WorkspaceTask> Tasks
+    {
+        get => _tasks;
+        private set => SetProperty(ref _tasks, value);
+    }
+
+    public WorkspaceTask? SelectedTask
+    {
+        get => _selectedTask;
+        set { if (SetProperty(ref _selectedTask, value)) RelayCommand.Refresh(); }
+    }
+
+    public bool IsTaskBusy
+    {
+        get => _isTaskBusy;
+        private set { if (SetProperty(ref _isTaskBusy, value)) RelayCommand.Refresh(); }
+    }
 
     public IReadOnlyList<string> ShellProfiles => _terminal.ShellProfiles;
 
@@ -72,11 +102,37 @@ public sealed class TerminalViewModel : ViewModelBase
     }
 
     /// <summary>Place le terminal dans le dossier du projet ouvert.</summary>
-    public void SetWorkingDirectory(string path) => _terminal.SetWorkingDirectory(path);
+    public void SetWorkingDirectory(string path)
+    {
+        _terminal.SetWorkingDirectory(path);
+        _workspacePath = Directory.Exists(path) ? Path.GetFullPath(path) : null;
+        RefreshTasks();
+    }
+
+    public void RefreshTasks()
+    {
+        if (string.IsNullOrWhiteSpace(_workspacePath)) { Tasks = []; SelectedTask = null; return; }
+        try
+        {
+            Tasks = _taskService.Load(_workspacePath);
+            SelectedTask = Tasks.FirstOrDefault();
+        }
+        catch (Exception ex)
+        {
+            Tasks = []; SelectedTask = null;
+            Log.AppendLine("Tâches workspace : " + ex.Message, OutputKind.Error);
+        }
+    }
 
     /// <summary>Arrête la commande en cours (à appeler aussi à la fermeture de l'application).</summary>
     public void Stop()
     {
+        if (IsTaskBusy)
+        {
+            _taskCancellation?.Cancel();
+            return;
+        }
+
         if (IsBusy) _terminal.Stop();
     }
 
@@ -116,6 +172,33 @@ public sealed class TerminalViewModel : ViewModelBase
         finally
         {
             IsBusy = false;
+        }
+    }
+
+    private async Task RunTaskAsync()
+    {
+        if (SelectedTask is null || string.IsNullOrWhiteSpace(_workspacePath)) return;
+        IsTaskBusy = true;
+        using var cancellation = new CancellationTokenSource();
+        _taskCancellation = cancellation;
+        try
+        {
+            Log.AppendLine($"> tâche {SelectedTask.Name}", OutputKind.Input);
+            var result = await _taskService.RunAsync(_workspacePath, SelectedTask.Name, cancellation.Token);
+            if (!string.IsNullOrEmpty(result.Output)) Log.Append(result.Output, result.Success ? OutputKind.StdOut : OutputKind.StdErr);
+            foreach (var diagnostic in result.Diagnostics)
+                Log.AppendDiagnostic(diagnostic);
+            Log.AppendLine($"Tâche terminée avec le code {result.ExitCode}.", result.Success ? OutputKind.Info : OutputKind.Error);
+        }
+        catch (OperationCanceledException)
+        {
+            Log.AppendLine("Tâche arrêtée par l’utilisateur.", OutputKind.Info);
+        }
+        catch (Exception ex) { Log.AppendLine("Tâche impossible : " + ex.Message, OutputKind.Error); }
+        finally
+        {
+            if (ReferenceEquals(_taskCancellation, cancellation)) _taskCancellation = null;
+            IsTaskBusy = false;
         }
     }
 

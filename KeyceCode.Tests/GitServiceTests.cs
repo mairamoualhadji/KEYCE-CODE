@@ -1,4 +1,5 @@
 using KeyceCode.Services;
+using KeyceCode.Models;
 using System.Diagnostics;
 using Xunit;
 
@@ -111,6 +112,47 @@ public sealed class GitServiceTests
     }
 
     [Fact]
+    public async Task GetConflictsAsync_ReportsUnmergedPaths()
+    {
+        var directory = Directory.CreateTempSubdirectory("KeyceCodeGitConflictTest");
+        try
+        {
+            await RunGit(directory.FullName, "init", "-b", "main");
+            await RunGit(directory.FullName, "config", "user.name", "KEYCE Tests");
+            await RunGit(directory.FullName, "config", "user.email", "tests@keyce.local");
+            var file = Path.Combine(directory.FullName, "conflict.txt");
+            await File.WriteAllTextAsync(file, "base\n");
+            await RunGit(directory.FullName, "add", "conflict.txt");
+            await RunGit(directory.FullName, "commit", "-m", "base");
+            await RunGit(directory.FullName, "switch", "-c", "feature/conflict");
+            await File.WriteAllTextAsync(file, "feature\n");
+            await RunGit(directory.FullName, "add", "conflict.txt");
+            await RunGit(directory.FullName, "commit", "-m", "feature");
+            await RunGit(directory.FullName, "switch", "main");
+            await File.WriteAllTextAsync(file, "main\n");
+            await RunGit(directory.FullName, "add", "conflict.txt");
+            await RunGit(directory.FullName, "commit", "-m", "main change");
+
+            var merge = await RunGitAllowFailure(directory.FullName, "merge", "feature/conflict");
+            Assert.NotEqual(0, merge.ExitCode);
+
+            var conflicts = await new GitService(directory.FullName).GetConflictsAsync();
+            var conflict = Assert.Single(conflicts);
+            Assert.Equal("conflict.txt", conflict.Path);
+            Assert.True(conflict.Message.Contains("conflict.txt", StringComparison.Ordinal));
+
+            var service = new GitService(directory.FullName);
+            await service.ResolveConflictAsync("conflict.txt", GitConflictResolution.Ours);
+            Assert.Empty(await service.GetConflictsAsync());
+            Assert.Equal("main", (await File.ReadAllTextAsync(file)).Trim());
+        }
+        finally
+        {
+            await DeleteDirectoryAsync(directory);
+        }
+    }
+
+    [Fact]
     public async Task FetchPullAndPushWorkWithALocalRemote()
     {
         var root = Directory.CreateTempSubdirectory("KeyceCodeGitRemoteTest");
@@ -165,6 +207,28 @@ public sealed class GitServiceTests
         var error = await process.StandardError.ReadToEndAsync();
         var output = await process.StandardOutput.ReadToEndAsync();
         Assert.True(process.ExitCode == 0, error);
+        return (process.ExitCode, output);
+    }
+
+    private static async Task<(int ExitCode, string StdOut)> RunGitAllowFailure(string directory, params string[] arguments)
+    {
+        using var process = new Process
+        {
+            StartInfo = new ProcessStartInfo
+            {
+                FileName = "git",
+                WorkingDirectory = directory,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            }
+        };
+        foreach (var argument in arguments) process.StartInfo.ArgumentList.Add(argument);
+        Assert.True(process.Start());
+        var output = await process.StandardOutput.ReadToEndAsync();
+        await process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
         return (process.ExitCode, output);
     }
 

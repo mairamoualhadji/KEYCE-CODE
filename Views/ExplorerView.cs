@@ -30,12 +30,21 @@ public sealed class ExplorerView : UserControl
 
         var openButton = new Button
         {
-            Text = "Ouvrir un projet C#…", Dock = DockStyle.Top, Height = 36,
+            Text = "Ouvrir un projet C#…", Dock = DockStyle.Top, Height = 34,
             FlatStyle = FlatStyle.Flat, ForeColor = Color.Gainsboro,
             BackColor = Color.FromArgb(45, 49, 58), TextAlign = ContentAlignment.MiddleLeft
         };
         openButton.FlatAppearance.BorderSize = 0;
         openButton.Click += (_, _) => OpenProjectDialog((IWin32Window?)FindForm() ?? this);
+
+        var openFolderButton = new Button
+        {
+            Text = "Ouvrir un dossier…", Dock = DockStyle.Top, Height = 34,
+            FlatStyle = FlatStyle.Flat, ForeColor = Color.Gainsboro,
+            BackColor = Color.FromArgb(45, 49, 58), TextAlign = ContentAlignment.MiddleLeft
+        };
+        openFolderButton.FlatAppearance.BorderSize = 0;
+        openFolderButton.Click += (_, _) => OpenWorkspaceDialog((IWin32Window?)FindForm() ?? this);
 
         var title = new Label
         {
@@ -44,6 +53,7 @@ public sealed class ExplorerView : UserControl
             BackColor = Color.FromArgb(30, 33, 40), Font = new Font("Segoe UI", 9, FontStyle.Bold)
         };
         Controls.Add(tree);
+        Controls.Add(openFolderButton);
         Controls.Add(openButton);
         Controls.Add(title);
 
@@ -76,6 +86,45 @@ public sealed class ExplorerView : UserControl
             ProjectOpened?.Invoke(project);
         }
         catch (Exception ex) { ShowError("Impossible d’ouvrir le projet", ex); }
+    }
+
+    public void OpenWorkspaceDialog(IWin32Window owner)
+    {
+        using var dialog = new FolderBrowserDialog { Description = "Choisissez un dossier de workspace ou de projet" };
+        if (dialog.ShowDialog(owner) == DialogResult.OK) OpenWorkspace(dialog.SelectedPath);
+    }
+
+    public void OpenWorkspace(string directoryPath)
+    {
+        try
+        {
+            var project = viewModel.OpenWorkspace(directoryPath);
+            RenderProject();
+            ProjectOpened?.Invoke(project);
+        }
+        catch (Exception ex) { ShowError("Impossible d’ouvrir le dossier", ex); }
+    }
+
+    public void SelectFile(string? fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath)) return;
+        var normalized = Path.GetFullPath(fullPath);
+        var match = FindNodeByPath(tree.Nodes, normalized);
+        if (match is null || ReferenceEquals(tree.SelectedNode, match)) return;
+        match.EnsureVisible();
+        tree.SelectedNode = match;
+    }
+
+    private static TreeNode? FindNodeByPath(TreeNodeCollection nodes, string fullPath)
+    {
+        foreach (TreeNode node in nodes)
+        {
+            if (node.Tag is CodeFile file && string.Equals(Path.GetFullPath(file.FullPath), fullPath, StringComparison.OrdinalIgnoreCase))
+                return node;
+            var nested = FindNodeByPath(node.Nodes, fullPath);
+            if (nested is not null) return nested;
+        }
+        return null;
     }
 
     public void RefreshProject()

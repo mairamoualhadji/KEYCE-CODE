@@ -68,6 +68,21 @@ public sealed class ProjectServiceTests : IDisposable
     }
 
     [Fact]
+    public void OpenWorkspace_OpensAnyNonCSharpDirectory()
+    {
+        File.WriteAllText(Path.Combine(root, "main.py"), "print('ok')");
+        File.WriteAllText(Path.Combine(root, "app.cpp"), "int main() { return 0; }");
+
+        var project = service.OpenWorkspace(root);
+        var allFiles = Flatten(project.Files).ToArray();
+
+        Assert.Equal(root, project.RootPath);
+        Assert.Null(project.EntryFilePath);
+        Assert.Contains(allFiles, file => file.Name == "main.py");
+        Assert.Contains(allFiles, file => file.Name == "app.cpp");
+    }
+
+    [Fact]
     public async Task CreateCSharpProject_CreatesBuildableAndRunnableStarterFiles()
     {
         var projectPath = service.CreateCSharpProject(root, "Starter");

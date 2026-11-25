@@ -34,4 +34,17 @@ public sealed class OutputViewModelTests
         Assert.Equal(2, diagnostics[0].Line);
         Assert.Equal(12, diagnostics[1].Line);
     }
+
+    [Fact]
+    public void OpenDiagnosticCommand_ForwardsTheExactSelectedDiagnostic()
+    {
+        var viewModel = new OutputViewModel();
+        var diagnostic = new BuildDiagnostic("Program.cs", 8, 4, "error", "CS1002", "; attendu");
+        BuildDiagnostic? activated = null;
+        viewModel.DiagnosticActivated += value => activated = value;
+
+        viewModel.OpenDiagnosticCommand.Execute(diagnostic);
+
+        Assert.Same(diagnostic, activated);
+    }
 }
