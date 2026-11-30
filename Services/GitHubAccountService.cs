@@ -35,6 +35,29 @@ public sealed class GitHubAccountService
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(result.Error) ? result.Output : result.Error);
     }
 
+    /// <summary>Révoque tous les comptes GitHub connectés dans Git Credential Manager.</summary>
+    public async Task<int> RevokeAllAsync(CancellationToken cancellationToken = default)
+    {
+        var accounts = await ListAccountsAsync(cancellationToken);
+        foreach (var account in accounts)
+            await LogoutAsync(account.Login, cancellationToken);
+        return accounts.Count;
+    }
+
+    /// <summary>Indique si Git Credential Manager répond sans lever d'exception.</summary>
+    public async Task<bool> IsAvailableAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await ListAccountsAsync(cancellationToken);
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     internal static IReadOnlyList<GitHubAccount> ParseAccounts(string output) =>
         output.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries)
             .Select(line => line.Trim())

@@ -4,7 +4,7 @@
 import sys
 import platform
 
-print("=== [KEYCE CODE] Test d/execution Python ===")
+print("=== [KEYCE CODE] Test d'execution Python ===")
 print(f"Version Python : {platform.python_version()}")
 print(f"Système d'exploitation : {platform.system()} {platform.release()}")
 

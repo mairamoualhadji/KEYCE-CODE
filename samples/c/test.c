@@ -1,12 +1,7 @@
-/*
- * ==========================================
- * KEYCE CODE - Test d'exécution C (GCC)
- * ==========================================
- */
 #include <stdio.h>
 
 int main(void) {
-    printf("=== [KEYCE CODE] Test d'exécution C ===\n");
+    printf("=== [KEYCE CODE] Test d/execution C ===\n");
     printf("Compilateur : GCC MinGW-w64\n");
     
     int a = 10;
@@ -14,6 +9,6 @@ int main(void) {
     int somme = a + b;
     printf("Calcul C : %d + %d = %d\n", a, b, somme);
     
-    printf("SUCCÈS : Le programme C s'est compilé et exécuté avec succès dans KEYCE CODE !\n");
+    printf("SUCCES : Le programme C s/est compile et execute avec succes dans KEYCE CODE !\n");
     return 0;
 }

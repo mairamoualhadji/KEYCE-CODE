@@ -1,11 +1,11 @@
 <?php
 // ==========================================
-// KEYCE CODE - Test d'exécution PHP
+// KEYCE CODE - Test dzssxX'execution PHP
 // ==========================================
 
-echo "=== [KEYCE CODE] Test d'exécution PHP ===\n";
+echo "=== [KEYCE CODE] Test d'execution PHP ===\n";
 echo "Version PHP : " . PHP_VERSION . "\n";
-echo "Système : " . PHP_OS . "\n";
+echo "Systeme : " . PHP_OS . "\n";
 
 $data = ["statut" => "ok", "moteur" => "Zend Engine", "ide" => "KEYCE CODE"];
 echo "Donnees JSON : " . json_encode($data) . "\n";

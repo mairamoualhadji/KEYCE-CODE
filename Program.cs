@@ -1,4 +1,5 @@
 using KeyceCode.Services;
+using KeyceCode.Views;
 
 namespace KeyceCode;
 
@@ -23,7 +24,7 @@ static class Program
         using var exceptionHandler = GlobalExceptionHandler.Install(logger, exception =>
             MessageBox.Show($"Une erreur inattendue est survenue.\n{exception.Message}", "KEYCE CODE", MessageBoxButtons.OK, MessageBoxIcon.Error));
         logger.Info("Application démarrée", "startup");
-        Application.Run(new Form1());
+        Application.Run(new WebWorkbenchForm());
         logger.Info("Application fermée", "shutdown");
         return 0;
     }    

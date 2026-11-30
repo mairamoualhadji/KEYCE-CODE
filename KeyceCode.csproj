@@ -5,13 +5,161 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- Le shell WinForms conserve des vues WPF/AvalonEdit hébergées. -->
     <UseWPF>true</UseWPF>
+    <!-- Les pages XAML sont listées explicitement plus bas car le SDK local
+         ne développe pas correctement le motif **/*.xaml. -->
+    <EnableDefaultPageItems>false</EnableDefaultPageItems>
+    <!-- Aucun .resx n'est utilisé ; éviter le glob littéral erroné du SDK. -->
+    <EnableDefaultEmbeddedResourceItems>false</EnableDefaultEmbeddedResourceItems>
+    <!-- Certains environnements MSBuild transmettent le motif **/*.cs au
+         compilateur sans l'étendre. La liste ci-dessous rend les sources de
+         l'application déterministes, sans inclure le projet de tests. -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <ImplicitUsings>enable</ImplicitUsings>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Product>KEYCE CODE</Product>
+    <Company>KEYCE</Company>
+    <ApplicationIcon>Assets\Brand\keyce-code.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Contracts\EditorContracts.cs" />
+    <Compile Include="Form1.cs" />
+    <Compile Include="GlobalUsings.cs" />
+    <Compile Include="Helpers\KeyboardShortcutHelper.cs" />
+    <Compile Include="Models\AgentChange.cs" />
+    <Compile Include="Models\AiChatLine.cs" />
+    <Compile Include="Models\AiProvider.cs" />
+    <Compile Include="Models\AnsiConsoleParser.cs" />
+    <Compile Include="Models\AppSettings.cs" />
+    <Compile Include="Models\BuildDiagnostic.cs" />
+    <Compile Include="Models\CodeFile.cs" />
+    <Compile Include="Models\CodeReference.cs" />
+    <Compile Include="Models\CodeSymbol.cs" />
+    <Compile Include="Models\CompletionSuggestion.cs" />
+    <Compile Include="Models\ConsoleBuffer.cs" />
+    <Compile Include="Models\DebugBreakpoint.cs" />
+    <Compile Include="Models\DebugSnapshot.cs" />
+    <Compile Include="Models\Diagnostic.cs" />
+    <Compile Include="Models\EditorDocument.cs" />
+    <Compile Include="Models\EditorTab.cs" />
+    <Compile Include="Models\GitHubAccount.cs" />
+    <Compile Include="Models\GitStatus.cs" />
+    <Compile Include="Models\LanguageCommand.cs" />
+    <Compile Include="Models\Project.cs" />
+    <Compile Include="Models\RenameResult.cs" />
+    <Compile Include="Models\ReplacementResult.cs" />
+    <Compile Include="Models\SearchResult.cs" />
+    <Compile Include="Models\TestRunResult.cs" />
+    <Compile Include="Models\TextSearchOptions.cs" />
+    <Compile Include="Models\ToolProvider.cs" />
+    <Compile Include="Models\ToolStatus.cs" />
+    <Compile Include="Models\WorkspaceExecutionProfile.cs" />
+    <Compile Include="Models\WorkspaceModel.cs" />
+    <Compile Include="Models\WorkspaceTask.cs" />
+    <Compile Include="Program.cs" />
+    <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="Services\AiAgentService.cs" />
+    <Compile Include="Services\AiProviderFactory.cs" />
+    <Compile Include="Services\AiRouterService.cs" />
+    <Compile Include="Services\ApplicationEventBus.cs" />
+    <Compile Include="Services\ApplicationLogger.cs" />
+    <Compile Include="Services\AutoCompleteService.cs" />
+    <Compile Include="Services\BuildDiagnosticParser.cs" />
+    <Compile Include="Services\CodeAnalysisService.cs" />
+    <Compile Include="Services\CodeReferenceService.cs" />
+    <Compile Include="Services\CodeRenameService.cs" />
+    <Compile Include="Services\CodeSymbolService.cs" />
+    <Compile Include="Services\CommandRegistryService.cs" />
+    <Compile Include="Services\CommentSyntaxService.cs" />
+    <Compile Include="Services\CompilerService.cs" />
+    <Compile Include="Services\ConPtyNative.cs" />
+    <Compile Include="Services\ConPtyShellSession.cs" />
+    <Compile Include="Services\DapMessageReader.cs" />
+    <Compile Include="Services\DebuggerService.cs" />
+    <Compile Include="Services\DiagnosticLocationService.cs" />
+    <Compile Include="Services\DocumentPersistenceService.cs" />
+    <Compile Include="Services\ExamPolicyService.cs" />
+    <Compile Include="Services\ExtensionContracts.cs" />
+    <Compile Include="Services\ExtensionContributionRegistry.cs" />
+    <Compile Include="Services\ExtensionPackageService.cs" />
+    <Compile Include="Services\ExtensionProcessSupervisor.cs" />
+    <Compile Include="Services\ExtensionService.cs" />
+    <Compile Include="Services\FileService.cs" />
+    <Compile Include="Services\FormatService.cs" />
+    <Compile Include="Services\GitHubAccountService.cs" />
+    <Compile Include="Services\GitService.cs" />
+    <Compile Include="Services\GlobalExceptionHandler.cs" />
+    <Compile Include="Services\IAiChatProvider.cs" />
+    <Compile Include="Services\InteractiveShellSession.cs" />
+    <Compile Include="Services\ISecretStore.cs" />
+    <Compile Include="Services\IShellSession.cs" />
+    <Compile Include="Services\LanguageRunnerService.cs" />
+    <Compile Include="Services\LearningHintService.cs" />
+    <Compile Include="Services\LiveDiagnosticsCoordinator.cs" />
+    <Compile Include="Services\OllamaChatService.cs" />
+    <Compile Include="Services\OpenAiCompatibleChatProvider.cs" />
+    <Compile Include="Services\OperationCancellationRegistry.cs" />
+    <Compile Include="Services\PreviewService.cs" />
+    <Compile Include="Services\ProcessRunner.cs" />
+    <Compile Include="Services\ProcessSession.cs" />
+    <Compile Include="Services\ProjectService.cs" />
+    <Compile Include="Services\ScriptRunnerService.cs" />
+    <Compile Include="Services\SearchService.cs" />
+    <Compile Include="Services\SettingsService.cs" />
+    <Compile Include="Services\SyntaxHighlightingService.cs" />
+    <Compile Include="Services\TerminalService.cs" />
+    <Compile Include="Services\TestService.cs" />
+    <Compile Include="Services\TextSearchService.cs" />
+    <Compile Include="Services\ThemeService.cs" />
+    <Compile Include="Services\ToolDetectionService.cs" />
+    <Compile Include="Services\ToolRegistryService.cs" />
+    <Compile Include="Services\WindowsCredentialStore.cs" />
+    <Compile Include="Services\WorkbenchBridge.cs" />
+    <Compile Include="Services\WorkspaceProfileService.cs" />
+    <Compile Include="Services\WorkspaceTaskService.cs" />
+    <Compile Include="ViewModels\AiChatViewModel.cs" />
+    <Compile Include="ViewModels\EditorViewModel.cs" />
+    <Compile Include="ViewModels\MainViewModel.cs" />
+    <Compile Include="ViewModels\OutputViewModel.cs" />
+    <Compile Include="ViewModels\ProjectViewModel.cs" />
+    <Compile Include="ViewModels\TerminalViewModel.cs" />
+    <Compile Include="ViewModels\ViewModelBase.cs" />
+    <Compile Include="Views\AiChatView.xaml.cs" />
+    <Compile Include="Views\AiSettingsDialog.cs" />
+    <Compile Include="Views\CodeEditorSurface.cs" />
+    <Compile Include="Views\CommandPaletteForm.cs" />
+    <Compile Include="Views\EditorView.xaml.cs" />
+    <Compile Include="Views\EmptyEditorView.cs" />
+    <Compile Include="Views\ExplorerView.cs" />
+    <Compile Include="Views\ExtensionsView.cs" />
+    <Compile Include="Views\ICodeEditorSurface.cs" />
+    <Compile Include="Views\OutputView.xaml.cs" />
+    <Compile Include="Views\SearchReplaceDialog.cs" />
+    <Compile Include="Views\SearchView.cs" />
+    <Compile Include="Views\SettingsDialog.cs" />
+    <Compile Include="Views\SettingsView.cs" />
+    <Compile Include="Views\SourceControlView.cs" />
+    <Compile Include="Views\TerminalView.xaml.cs" />
+    <Compile Include="Views\WebWorkbenchForm.cs" />
+    <Compile Include="Views\WelcomeView.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Page Include="Resources\ConsoleTemplates.xaml" />
+    <Page Include="Views\AiChatView.xaml" />
+    <Page Include="Views\EditorView.xaml" />
+    <Page Include="Views\OutputView.xaml" />
+    <Page Include="Views\TerminalView.xaml" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="AvalonEdit" Version="6.3.1.120" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
   </ItemGroup>
 
   <ItemGroup>
@@ -23,6 +171,8 @@
     <EmbeddedResource Include="Resources\Syntax\DataSyntax.xshd" />
     <EmbeddedResource Include="Resources\Syntax\ShellSyntax.xshd" />
     <Content Include="Assets\Brand\keyce-code-official.jpeg" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Brand\keyce-code.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Web\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

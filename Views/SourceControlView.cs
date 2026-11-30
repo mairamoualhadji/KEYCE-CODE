@@ -9,8 +9,13 @@ namespace KeyceCode.Views;
 /// </summary>
 public sealed class SourceControlView : UserControl
 {
-    private readonly Label repositoryLabel = new() { Dock = DockStyle.Top, Height = 26, Padding = new Padding(8, 5, 4, 0), ForeColor = Color.Silver, Text = "Aucun dépôt ouvert" };
-    private readonly Label branchLabel = new() { Dock = DockStyle.Top, Height = 26, Padding = new Padding(8, 3, 4, 0), ForeColor = Color.LightSkyBlue };
+    private readonly Label repositoryLabel = new() { Dock = DockStyle.Top, Height = 26, Padding = new Padding(8, 5, 4, 0), ForeColor = Color.Silver, Font = new Font("Segoe UI", 8.5F, FontStyle.Bold), Text = "Aucun dépôt ouvert" };
+    private readonly Label branchLabel = new() { Dock = DockStyle.Top, Height = 24, Padding = new Padding(8, 2, 4, 0), ForeColor = Color.LightSkyBlue };
+    private readonly Panel commitPanel = new() { Dock = DockStyle.Top, Height = 74, Padding = new Padding(8, 4, 8, 6), BackColor = Color.FromArgb(30, 33, 40) };
+    private readonly TextBox commitMessageBox = new() { Dock = DockStyle.Top, PlaceholderText = "Message (Ctrl+Entrée pour valider)", BorderStyle = BorderStyle.FixedSingle, BackColor = Color.FromArgb(45, 49, 58), ForeColor = Color.Gainsboro, Font = new Font("Segoe UI", 9F) };
+    private readonly Button commitActionButton = new() { Dock = DockStyle.Bottom, Height = 28, Text = "✓ Valider (Commit)", FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(0, 122, 204), ForeColor = Color.White, Font = new Font("Segoe UI", 9F, FontStyle.Bold), Cursor = Cursors.Hand };
+    private readonly ToolStrip actions;
+    private readonly StatusStrip statusStrip;
     private readonly ListView files = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false, BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(30, 33, 40), ForeColor = Color.Gainsboro, HeaderStyle = ColumnHeaderStyle.Nonclickable };
     private readonly ToolStripStatusLabel countLabel = new("0 changement") { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
     private readonly ToolStripButton stageButton = new("Indexer") { Enabled = false };
@@ -23,6 +28,7 @@ public sealed class SourceControlView : UserControl
 
     public event Action? RefreshRequested;
     public event Action? CommitRequested;
+    public event Action<string>? CommitWithMessageRequested;
     public event Action<string>? StageRequested;
     public event Action<string>? UnstageRequested;
     public event Action<string, bool>? DiffRequested;
@@ -46,7 +52,7 @@ public sealed class SourceControlView : UserControl
             }
         };
 
-        var actions = new ToolStrip { Dock = DockStyle.Top, GripStyle = ToolStripGripStyle.Hidden, BackColor = Color.FromArgb(30, 33, 40), ForeColor = Color.Gainsboro, Renderer = new ToolStripProfessionalRenderer(new DarkColors()) };
+        actions = new ToolStrip { Dock = DockStyle.Top, GripStyle = ToolStripGripStyle.Hidden, BackColor = Color.FromArgb(30, 33, 40), ForeColor = Color.Gainsboro, Renderer = new ToolStripProfessionalRenderer(new DarkColors()) };
         var refresh = new ToolStripButton("Actualiser") { ToolTipText = "Actualiser l’état Git" };
         refresh.Click += (_, _) => RefreshRequested?.Invoke();
         stageButton.Click += (_, _) => { if (SelectedFile is { } file) StageRequested?.Invoke(file.Path); };
@@ -57,17 +63,66 @@ public sealed class SourceControlView : UserControl
         theirsButton.Click += (_, _) => { if (SelectedFile is { IsConflict: true } file) ConflictResolutionRequested?.Invoke(file.Path, GitConflictResolution.Theirs); };
         resolvedButton.Click += (_, _) => { if (SelectedFile is { IsConflict: true } file) ConflictResolutionRequested?.Invoke(file.Path, GitConflictResolution.MarkResolved); };
         var commit = new ToolStripButton("Commit") { ToolTipText = "Créer un commit avec les changements indexés" };
-        commit.Click += (_, _) => CommitRequested?.Invoke();
+        commit.Click += (_, _) => TriggerCommit();
         actions.Items.AddRange([refresh, new ToolStripSeparator(), stageButton, unstageButton, diffButton, openConflictButton, oursButton, theirsButton, resolvedButton, new ToolStripSeparator(), commit]);
 
-        var status = new StatusStrip { Dock = DockStyle.Bottom, BackColor = Color.FromArgb(30, 33, 40), ForeColor = Color.Silver };
-        status.Items.Add(countLabel);
+        commitActionButton.FlatAppearance.BorderSize = 0;
+        commitActionButton.Click += (_, _) => TriggerCommit();
+        commitMessageBox.KeyDown += (_, e) =>
+        {
+            if (e.Control && e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                TriggerCommit();
+            }
+        };
+        commitPanel.Controls.Add(commitActionButton);
+        commitPanel.Controls.Add(commitMessageBox);
+
+        statusStrip = new StatusStrip { Dock = DockStyle.Bottom, BackColor = Color.FromArgb(30, 33, 40), ForeColor = Color.Silver };
+        statusStrip.Items.Add(countLabel);
 
         Controls.Add(files);
-        Controls.Add(status);
+        Controls.Add(statusStrip);
+        Controls.Add(commitPanel);
         Controls.Add(branchLabel);
         Controls.Add(repositoryLabel);
         Controls.Add(actions);
+    }
+
+    private void TriggerCommit()
+    {
+        var msg = commitMessageBox.Text.Trim();
+        if (!string.IsNullOrEmpty(msg))
+        {
+            CommitWithMessageRequested?.Invoke(msg);
+            commitMessageBox.Clear();
+        }
+        else
+        {
+            CommitRequested?.Invoke();
+        }
+    }
+
+    public void ApplyTheme(bool dark)
+    {
+        var bg = dark ? Color.FromArgb(30, 33, 40) : Color.FromArgb(245, 246, 248);
+        var fg = dark ? Color.Gainsboro : Color.FromArgb(32, 35, 40);
+        var inputBg = dark ? Color.FromArgb(45, 49, 58) : Color.White;
+
+        BackColor = bg;
+        ForeColor = fg;
+        repositoryLabel.ForeColor = dark ? Color.Silver : Color.FromArgb(70, 75, 85);
+        branchLabel.ForeColor = dark ? Color.LightSkyBlue : Color.FromArgb(0, 102, 204);
+        commitPanel.BackColor = bg;
+        commitMessageBox.BackColor = inputBg;
+        commitMessageBox.ForeColor = fg;
+        files.BackColor = bg;
+        files.ForeColor = fg;
+        actions.BackColor = bg;
+        actions.ForeColor = fg;
+        statusStrip.BackColor = bg;
+        statusStrip.ForeColor = dark ? Color.Silver : Color.FromArgb(70, 75, 85);
     }
 
     public GitFileStatus? SelectedFile => files.SelectedItems.Count == 0 ? null : files.SelectedItems[0].Tag as GitFileStatus;

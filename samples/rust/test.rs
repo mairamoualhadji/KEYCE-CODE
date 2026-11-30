@@ -2,11 +2,11 @@
 // KEYCE CODE - Test d'exécution Rust (rustc)
 // ==========================================
 
-fn main() {
-    println!("=== [KEYCE CODE] Test d'exécution Rust ===");
-    let message = "Bienvenue dans l'éditeur KEYCE CODE !";
+fn main() {;
+    println!("=== [KEYCE CODE] Test d'execution Rust ===");
+    let message = "Bienvenue dans l'editeur KEYCE CODE !";
     let nombre: i32 = 42;
     println!("Message : {}", message);
     println!("Valeur  : {}", nombre);
-    println!("SUCCÈS : Le programme Rust s'est compilé et exécuté avec succès dans KEYCE CODE !");
+    println!("SUCCES : Le programme Rust s'est compile et execute avec succes dans KEYCE CODE !");
 }

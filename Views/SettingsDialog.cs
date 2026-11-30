@@ -22,10 +22,11 @@ internal sealed class SettingsDialog : Form
     {
         recentProjects = [.. current.RecentProjects];
         Text = "Paramètres — KEYCE CODE";
-        Width = 560; Height = 560; MinimumSize = new Size(520, 500);
+        ClientSize = new Size(660, 680);
+        MinimumSize = new Size(540, 480);
         AutoScaleMode = AutoScaleMode.Font;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
+        FormBorderStyle = FormBorderStyle.Sizable;
+        MaximizeBox = true;
         MinimizeBox = false;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent;
@@ -38,14 +39,31 @@ internal sealed class SettingsDialog : Form
         endpoint.Text = current.OllamaEndpoint; model.Text = current.OllamaModel;
         debuggerPath.Text = current.DebuggerPath ?? "";
 
-        var table = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(14), ColumnCount = 2, RowCount = 14, AutoSize = true };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180)); table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        AddRow(table, 0, "Thème", theme); AddRow(table, 1, "Taille du texte", fontSize); AddRow(table, 2, "Tabulations", tabSize);
-        table.Controls.Add(wordWrap, 1, 3); table.Controls.Add(learningMode, 1, 4); table.Controls.Add(examMode, 1, 5);
-        table.Controls.Add(autoSave, 1, 6); AddRow(table, 7, "Délai auto-save (s)", autoSaveDelay);
+        var bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 58, Padding = new Padding(14, 8, 14, 12) };
+        var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, AutoSize = false, WrapContents = false };
+        var ok = new Button { Text = "Enregistrer", DialogResult = DialogResult.OK, Width = 120, Height = 36, Font = new Font("Segoe UI", 9.5F, FontStyle.Bold) };
+        var cancel = new Button { Text = "Annuler", DialogResult = DialogResult.Cancel, Width = 100, Height = 36 };
+        buttons.Controls.Add(ok);
+        buttons.Controls.Add(cancel);
+        bottomPanel.Controls.Add(buttons);
+
+        var scrollPanel = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(14) };
+        var table = new TableLayoutPanel { Dock = DockStyle.Top, Padding = new Padding(4), ColumnCount = 2, RowCount = 12, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 200));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        AddRow(table, 0, "Thème", theme);
+        AddRow(table, 1, "Taille du texte", fontSize);
+        AddRow(table, 2, "Tabulations", tabSize);
+        table.Controls.Add(wordWrap, 1, 3);
+        table.Controls.Add(learningMode, 1, 4);
+        table.Controls.Add(examMode, 1, 5);
+        table.Controls.Add(autoSave, 1, 6);
+        AddRow(table, 7, "Délai auto-save (s)", autoSaveDelay);
         table.Controls.Add(formatOnSave, 1, 8);
-        AddRow(table, 9, "Adresse Ollama", endpoint); AddRow(table, 10, "Modèle Ollama", model);
-        var debuggerPanel = new Panel { Dock = DockStyle.Fill };
+        AddRow(table, 9, "Adresse Ollama", endpoint);
+        AddRow(table, 10, "Modèle Ollama", model);
+
+        var debuggerPanel = new Panel { Dock = DockStyle.Fill, Height = 30 };
         var browseDebugger = new Button { Text = "Parcourir…", Dock = DockStyle.Right, Width = 96, AutoSize = false };
         browseDebugger.Click += (_, _) =>
         {
@@ -61,11 +79,12 @@ internal sealed class SettingsDialog : Form
         debuggerPath.Dock = DockStyle.Fill;
         debuggerPanel.Controls.Add(debuggerPath);
         AddRow(table, 11, "Chemin vsdbg.exe", debuggerPanel);
-        var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, AutoSize = true };
-        var ok = new Button { Text = "Enregistrer", DialogResult = DialogResult.OK, AutoSize = true };
-        var cancel = new Button { Text = "Annuler", DialogResult = DialogResult.Cancel, AutoSize = true };
-        buttons.Controls.Add(ok); buttons.Controls.Add(cancel); table.Controls.Add(buttons, 1, 13);
-        Controls.Add(table); AcceptButton = ok; CancelButton = cancel;
+
+        scrollPanel.Controls.Add(table);
+        Controls.Add(scrollPanel);
+        Controls.Add(bottomPanel);
+        AcceptButton = ok;
+        CancelButton = cancel;
         ok.Click += (_, _) => { if (examMode.Checked) learningMode.Checked = false; else if (learningMode.Checked) examMode.Checked = false; };
     }
 

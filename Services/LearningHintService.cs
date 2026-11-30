@@ -14,6 +14,8 @@ public sealed class LearningHintService
         ["PYTHON"] = "Lisez la dernière ligne du traceback Python (SyntaxError, NameError, IndentationError) puis vérifiez la ligne citée.",
         ["GO"] = "Vérifiez les imports inutilisés, les déclarations := et les types attendus à la ligne Go signalée.",
         ["RUST"] = "Vérifiez la portée des variables, le mut/emprunt (&) et les points-virgules signalés par rustc.",
+        ["GCC"] = "Vérifiez les #include, les points-virgules et les prototypes de fonctions autour de la ligne C/C++.",
+        ["JS"] = "Vérifiez les accolades, parenthèses et noms de variables (ReferenceError / SyntaxError).",
         ["ERROR"] = "Vérifiez les inclusions (#include / import), les points-virgules et les types déclarés autour de la ligne indiquée."
     };
 

@@ -19,23 +19,46 @@ internal sealed class AiSettingsDialog : Form
     {
         this.secrets = secrets;
         Text = "Configuration IA — KEYCE CODE";
-        Width = 620; Height = 430; MinimumSize = new Size(580, 390);
-        FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
-        ShowInTaskbar = false; StartPosition = FormStartPosition.CenterParent;
-        geminiModel.Text = settings.GeminiModel; groqModel.Text = settings.GroqModel;
-        var table = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(14), ColumnCount = 2, RowCount = 9, AutoSize = true };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 220)); table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        AddRow(table, 0, "Modèle Gemini", geminiModel); AddRow(table, 1, "Clé Gemini 1", gemini1); AddRow(table, 2, "Clé Gemini 2", gemini2);
-        AddRow(table, 3, "Modèle Groq", groqModel); AddRow(table, 4, "Clé Groq 1", groq1); AddRow(table, 5, "Clé Groq 2", groq2);
-        table.Controls.Add(new Label { Text = "Laisser une clé vide pour la conserver.", AutoSize = true }, 1, 6);
-        table.Controls.Add(clearKeys, 1, 7);
-        var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, AutoSize = true };
-        var ok = new Button { Text = "Enregistrer", DialogResult = DialogResult.OK, AutoSize = true };
-        var cancel = new Button { Text = "Annuler", DialogResult = DialogResult.Cancel, AutoSize = true };
-        var test = new Button { Text = "Tester les connexions", AutoSize = true };
+        ClientSize = new Size(680, 520);
+        MinimumSize = new Size(580, 420);
+        AutoScaleMode = AutoScaleMode.Font;
+        FormBorderStyle = FormBorderStyle.Sizable;
+        MaximizeBox = true;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterParent;
+        geminiModel.Text = settings.GeminiModel;
+        groqModel.Text = settings.GroqModel;
+
+        var bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 58, Padding = new Padding(14, 8, 14, 12) };
+        var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, AutoSize = false, WrapContents = false };
+        var ok = new Button { Text = "Enregistrer", DialogResult = DialogResult.OK, Width = 120, Height = 36, Font = new Font("Segoe UI", 9.5F, FontStyle.Bold) };
+        var cancel = new Button { Text = "Annuler", DialogResult = DialogResult.Cancel, Width = 100, Height = 36 };
+        var test = new Button { Text = "Tester les connexions", Width = 160, Height = 36 };
         test.Click += async (_, _) => await TestConnectionsAsync();
-        buttons.Controls.Add(ok); buttons.Controls.Add(cancel); buttons.Controls.Add(test); table.Controls.Add(buttons, 1, 8);
-        Controls.Add(table); AcceptButton = ok; CancelButton = cancel;
+        buttons.Controls.Add(ok);
+        buttons.Controls.Add(cancel);
+        buttons.Controls.Add(test);
+        bottomPanel.Controls.Add(buttons);
+
+        var scrollPanel = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(14) };
+        var table = new TableLayoutPanel { Dock = DockStyle.Top, Padding = new Padding(4), ColumnCount = 2, RowCount = 8, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 220));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        AddRow(table, 0, "Modèle Gemini", geminiModel);
+        AddRow(table, 1, "Clé Gemini 1", gemini1);
+        AddRow(table, 2, "Clé Gemini 2", gemini2);
+        AddRow(table, 3, "Modèle Groq", groqModel);
+        AddRow(table, 4, "Clé Groq 1", groq1);
+        AddRow(table, 5, "Clé Groq 2", groq2);
+        table.Controls.Add(new Label { Text = "Laisser une clé vide pour la conserver.", AutoSize = true, Padding = new Padding(0, 6, 0, 4) }, 1, 6);
+        table.Controls.Add(clearKeys, 1, 7);
+
+        scrollPanel.Controls.Add(table);
+        Controls.Add(scrollPanel);
+        Controls.Add(bottomPanel);
+        AcceptButton = ok;
+        CancelButton = cancel;
     }
 
     public (string GeminiModel, string GroqModel) GetModels() => (

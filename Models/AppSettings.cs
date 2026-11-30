@@ -24,4 +24,5 @@ public sealed class AppSettings
     public bool WorkbenchSidebarVisible { get; set; } = true;
     public bool WorkbenchPanelVisible { get; set; } = true;
     public string ActiveActivity { get; set; } = "Explorer";
+    public bool ShowWelcomeOnStartup { get; set; } = true;
 }

@@ -45,4 +45,24 @@ public sealed class GitHubAccountServiceTests
     {
         await Assert.ThrowsAsync<ArgumentException>(() => new GitHubAccountService().LogoutAsync(login));
     }
+
+    [Fact]
+    public async Task ListAccountsAsync_RespectsPreCancelledToken()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => new GitHubAccountService().ListAccountsAsync(cts.Token));
+    }
+
+    [Fact]
+    public async Task RevokeAllAsync_RespectsPreCancelledToken()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => new GitHubAccountService().RevokeAllAsync(cts.Token));
+    }
 }

@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KEYCE CODE</title>
+  <link rel="stylesheet" href="vendor/codicons/codicon.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- BARRE DE TITRE CUSTOM VS CODE (35px) -->
+    <header class="titlebar" id="titlebar">
+      <div class="titlebar-left">
+        <div class="app-logo-btn" title="KEYCE CODE">
+          <img src="keyce-logo.jpeg" alt="KEYCE" />
+        </div>
+        <nav class="menubar" id="menubar">
+          <button class="menu-trigger" data-menu="file">Fichier</button>
+          <button class="menu-trigger" data-menu="edit">Édition</button>
+          <button class="menu-trigger" data-menu="view">Affichage</button>
+          <button class="menu-trigger" data-menu="run">Exécuter</button>
+          <button class="menu-trigger" data-menu="git">Git</button>
+          <button class="menu-trigger" data-menu="ai">IA</button>
+          <button class="menu-trigger" data-menu="extensions">Extensions</button>
+          <button class="menu-trigger" data-menu="pedagogy">Pédagogie</button>
+          <button class="menu-trigger" data-menu="help">Aide</button>
+        </nav>
+      </div>
+
+      <div class="titlebar-center">
+        <div class="command-center-box" id="command-center-trigger" title="Palette de commandes (Ctrl+Shift+P) / Fichiers (Ctrl+P)">
+          <span class="codicon codicon-search"></span>
+          <span id="titlebar-workspace-label">KEYCE CODE</span>
+        </div>
+      </div>
+
+      <div class="titlebar-right">
+        <div class="layout-toggles">
+          <button class="icon-btn" id="btn-toggle-sidebar" title="Barre latérale (Ctrl+B)"><span class="codicon codicon-layout-sidebar-left"></span></button>
+          <button class="icon-btn" id="btn-toggle-panel" title="Panneau inférieur (Ctrl+J)"><span class="codicon codicon-layout-panel"></span></button>
+          <button class="icon-btn" id="btn-toggle-theme" title="Basculer Thème Sombre / Clair"><span class="codicon codicon-color-mode"></span></button>
+        </div>
+        <div class="window-controls">
+          <button class="win-btn" id="win-min" title="Réduire"><span class="codicon codicon-chrome-minimize"></span></button>
+          <button class="win-btn" id="win-max" title="Agrandir / Restaurer"><span class="codicon codicon-chrome-maximize"></span></button>
+          <button class="win-btn close" id="win-close" title="Fermer"><span class="codicon codicon-chrome-close"></span></button>
+        </div>
+      </div>
+    </header>
+
+    <!-- CORPS DU WORKBENCH -->
+    <div class="workbench-body">
+      <!-- BARRE D'ACTIVITÉ (48px) -->
+      <aside class="activitybar">
+        <div class="activity-group">
+          <button class="activity-item active" data-activity="explorer" title="Explorateur (Ctrl+Shift+E)">
+            <span class="codicon codicon-files"></span>
+          </button>
+          <button class="activity-item" data-activity="search" title="Rechercher (Ctrl+Shift+F)">
+            <span class="codicon codicon-search"></span>
+          </button>
+          <button class="activity-item" data-activity="git" title="Contrôle de source (Ctrl+Shift+G)">
+            <span class="codicon codicon-source-control"></span>
+            <span class="activity-badge hidden" id="git-badge">0</span>
+          </button>
+          <button class="activity-item" data-activity="run" title="Exécuter et déboguer (F5)">
+            <span class="codicon codicon-debug-alt"></span>
+          </button>
+          <button class="activity-item" data-activity="extensions" title="Extensions (Ctrl+Shift+X)">
+            <span class="codicon codicon-extensions"></span>
+          </button>
+          <button class="activity-item" data-activity="ai" title="Assistant IA KEYCE (Ctrl+Alt+I)">
+            <span class="codicon codicon-comment-discussion"></span>
+          </button>
+        </div>
+
+        <div class="activity-group">
+          <button class="activity-item" id="btn-account-menu" title="Comptes GitHub">
+            <span class="codicon codicon-account"></span>
+          </button>
+          <button class="activity-item" id="btn-gear-menu" title="Gérer / Préférences">
+            <span class="codicon codicon-settings-gear"></span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- BARRE LATÉRALE (SIDEBAR) -->
+      <aside class="sidebar" id="sidebar">
+        <!-- EXPLORATEUR -->
+        <div class="sidebar-view active" id="view-explorer">
+          <div class="sidebar-header">
+            <span id="explorer-title">EXPLORATEUR</span>
+            <div class="sidebar-actions">
+              <button class="icon-btn" id="btn-new-file" title="Nouveau fichier"><span class="codicon codicon-new-file"></span></button>
+              <button class="icon-btn" id="btn-new-folder" title="Nouveau dossier"><span class="codicon codicon-new-folder"></span></button>
+              <button class="icon-btn" id="btn-refresh-tree" title="Actualiser"><span class="codicon codicon-refresh"></span></button>
+            </div>
+          </div>
+          <div class="sidebar-content" id="explorer-tree">
+            <div class="empty-side-msg">
+              Aucun dossier ouvert.<br />
+              <button class="primary-btn" id="btn-open-folder-side">
+                <span class="codicon codicon-folder-opened"></span> Ouvrir un dossier
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- RECHERCHE -->
+        <div class="sidebar-view" id="view-search">
+          <div class="sidebar-header"><span>RECHERCHER</span></div>
+          <div class="side-pad">
+            <div class="vsc-input-wrap">
+              <input class="vsc-input" id="search-query" placeholder="Rechercher dans les fichiers…" />
+              <button class="toggle-chip" id="opt-case" title="Respecter la casse">Aa</button>
+              <button class="toggle-chip" id="opt-regex" title="Expression régulière">.*</button>
+            </div>
+            <div class="vsc-input-wrap">
+              <input class="vsc-input" id="replace-query" placeholder="Remplacer par…" />
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="primary-btn" id="btn-run-search" style="margin-top:0;flex:1;">Rechercher</button>
+              <button class="secondary-btn" id="btn-run-replace">Tout remplacer</button>
+            </div>
+          </div>
+          <div class="sidebar-content" id="search-results"></div>
+        </div>
+
+        <!-- CONTRÔLE DE SOURCE GIT -->
+        <div class="sidebar-view" id="view-git">
+          <div class="sidebar-header">
+            <span>CONTRÔLE DE SOURCE</span>
+            <div class="sidebar-actions">
+              <button class="icon-btn" id="btn-git-refresh" title="Actualiser"><span class="codicon codicon-refresh"></span></button>
+              <button class="icon-btn" id="btn-git-history" title="Historique des commits"><span class="codicon codicon-history"></span></button>
+              <button class="icon-btn" id="btn-git-pull" title="Pull"><span class="codicon codicon-repo-pull"></span></button>
+              <button class="icon-btn" id="btn-git-push" title="Push"><span class="codicon codicon-repo-push"></span></button>
+            </div>
+          </div>
+          <div class="side-pad">
+            <textarea class="vsc-textarea" id="git-commit-msg" placeholder="Message de commit (Ctrl+Entrée pour valider)"></textarea>
+            <button class="primary-btn" id="btn-git-commit" style="margin-top:0">
+              <span class="codicon codicon-check"></span> Valider (Commit)
+            </button>
+          </div>
+          <div class="sidebar-content" id="git-files-list"></div>
+        </div>
+
+        <!-- EXÉCUTER & DÉBOGUER -->
+        <div class="sidebar-view" id="view-run">
+          <div class="sidebar-header"><span>EXÉCUTER ET DÉBOGUER</span></div>
+          <div class="side-pad">
+            <button class="primary-btn" id="btn-side-run" style="margin-top:0">
+              <span class="codicon codicon-play"></span> Exécuter le fichier actif
+            </button>
+            <div style="display:flex;gap:6px;">
+              <button class="secondary-btn" id="btn-side-build" style="flex:1;justify-content:center;">
+                <span class="codicon codicon-tools"></span> Compiler
+              </button>
+              <button class="secondary-btn" id="btn-side-tests" style="flex:1;justify-content:center;">
+                <span class="codicon codicon-beaker"></span> Tests
+              </button>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="secondary-btn" id="btn-side-debug" style="flex:1;justify-content:center;">
+                <span class="codicon codicon-debug-start"></span> Déboguer
+              </button>
+              <button class="secondary-btn" id="btn-side-stop" style="flex:1;justify-content:center;">
+                <span class="codicon codicon-debug-stop"></span> Arrêter
+              </button>
+            </div>
+            <div id="debug-toolbar" style="display:none;gap:4px;justify-content:space-between;padding-top:4px;border-top:1px solid var(--border-subtle);">
+              <button class="icon-btn" id="dbg-continue" title="Continuer (F5)"><span class="codicon codicon-debug-continue"></span></button>
+              <button class="icon-btn" id="dbg-over" title="Pas à pas principal (F10)"><span class="codicon codicon-debug-step-over"></span></button>
+              <button class="icon-btn" id="dbg-into" title="Pas à pas détaillé (F11)"><span class="codicon codicon-debug-step-into"></span></button>
+              <button class="icon-btn" id="dbg-out" title="Pas à pas sortant (Shift+F11)"><span class="codicon codicon-debug-step-out"></span></button>
+              <button class="icon-btn" id="dbg-stop" title="Arrêter le débogage"><span class="codicon codicon-debug-disconnect"></span></button>
+            </div>
+          </div>
+          <div class="sidebar-content" id="debug-panels" style="padding:0 12px 12px;font-size:12px;">
+            <div style="font-weight:600;color:var(--text-muted);margin:8px 0 4px;">POINTS D'ARRÊT (F9)</div>
+            <div id="debug-breakpoints-list" style="color:var(--text-muted);">Aucun point d'arrêt.</div>
+            <div style="font-weight:600;color:var(--text-muted);margin:12px 0 4px;">VARIABLES</div>
+            <div id="debug-variables-list" style="color:var(--text-muted);">En attente d'une session debug.</div>
+            <div style="font-weight:600;color:var(--text-muted);margin:12px 0 4px;">PILE D'APPELS</div>
+            <div id="debug-stack-list" style="color:var(--text-muted);">—</div>
+            <div style="font-weight:600;color:var(--text-muted);margin:12px 0 4px;">OUTILS, PROFILS &amp; TÂCHES</div>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              <button class="secondary-btn" id="btn-show-tools" style="width:100%;justify-content:center;">
+                <span class="codicon codicon-wrench"></span> Inspecter les outils installés
+              </button>
+              <button class="secondary-btn" id="btn-show-profiles" style="width:100%;justify-content:center;">
+                <span class="codicon codicon-layers"></span> Profils du workspace…
+              </button>
+              <button class="secondary-btn" id="btn-show-tasks" style="width:100%;justify-content:center;">
+                <span class="codicon codicon-tasklist"></span> Exécuter une tâche…
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- EXTENSIONS -->
+        <div class="sidebar-view" id="view-extensions">
+          <div class="sidebar-header">
+            <span>EXTENSIONS</span>
+            <div class="sidebar-actions">
+              <button class="icon-btn" id="btn-ext-refresh" title="Actualiser"><span class="codicon codicon-refresh"></span></button>
+            </div>
+          </div>
+          <div class="sidebar-content" id="extensions-list"></div>
+        </div>
+
+        <!-- ASSISTANT IA -->
+        <div class="sidebar-view" id="view-ai">
+          <div class="sidebar-header">
+            <span>ASSISTANT IA KEYCE</span>
+            <div class="sidebar-actions">
+              <button class="toggle-chip active" id="ai-mode-chat" title="Mode Discussion">Chat</button>
+              <button class="toggle-chip" id="ai-mode-agent" title="Mode Agent (modifie le projet)">Agent</button>
+            </div>
+          </div>
+          <div class="ai-messages" id="ai-messages">
+            <div class="ai-msg assistant">
+              <div class="ai-meta">KEYCE IA</div>
+              Pose-moi une question sur le fichier ouvert, ou passe en mode <strong>Agent</strong> pour générer un plan de modification.
+            </div>
+          </div>
+          <div id="ai-agent-actions" style="display:none;padding:6px 12px;gap:6px;border-top:1px solid var(--border-subtle);">
+            <button class="primary-btn" id="btn-ai-apply" style="margin-top:0;flex:1;">Appliquer le plan</button>
+            <button class="secondary-btn" id="btn-ai-restore">Annuler</button>
+          </div>
+          <div class="side-pad" style="border-top: 1px solid var(--border-subtle);">
+            <textarea class="vsc-textarea" id="ai-prompt" placeholder="Poser une question à l'IA… (Entrée pour envoyer)"></textarea>
+            <button class="primary-btn" id="btn-ai-send" style="margin-top:0">
+              <span class="codicon codicon-send"></span> Envoyer
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <div class="resizer-v" id="sidebar-resizer"></div>
+
+      <!-- COLONNE CENTRALE (ÉDITEUR + PANNEAU BAS) -->
+      <main class="main-column">
+        <section class="editor-area">
+          <!-- BARRE D'ONGLETS -->
+          <div class="tabs-bar">
+            <div class="tabs-list" id="tabs-list"></div>
+            <div class="tabs-actions">
+              <button class="icon-btn" id="btn-tab-run" title="Exécuter le fichier actif (F5)"><span class="codicon codicon-play"></span></button>
+              <button class="icon-btn" id="btn-tab-build" title="Compiler (Ctrl+Shift+B)"><span class="codicon codicon-tools"></span></button>
+              <button class="icon-btn" id="btn-tab-analyze" title="Analyser le code (Roslyn)"><span class="codicon codicon-search-fuzzy"></span></button>
+              <button class="icon-btn" id="btn-tab-tests" title="Exécuter les tests"><span class="codicon codicon-beaker"></span></button>
+              <button class="icon-btn" id="btn-tab-preview" title="Aperçu HTML / CSS / Markdown"><span class="codicon codicon-open-preview"></span></button>
+              <button class="icon-btn" id="btn-tab-welcome" title="Page d'accueil"><span class="codicon codicon-home"></span></button>
+            </div>
+          </div>
+
+          <div class="breadcrumbs hidden" id="breadcrumbs"></div>
+
+          <!-- SCÈNE PRINCIPALE : WELCOME / EMPTY / MONACO / DIFF -->
+          <div class="editor-stage">
+            <div id="monaco-container"></div>
+            <div id="monaco-diff-container"></div>
+
+            <!-- WELCOME VIEW (Screenshot 194828) -->
+            <div class="welcome-view visible" id="welcome-view">
+              <div class="welcome-inner">
+                <div class="welcome-hero">
+                  <img src="keyce-logo.jpeg" alt="KEYCE CODE" />
+                  <div>
+                    <h1>KEYCE CODE</h1>
+                    <p>L'éditeur pédagogique moderne propulsé par Monaco &amp; .NET 10</p>
+                  </div>
+                </div>
+
+                <div class="welcome-cols">
+                  <div class="welcome-col">
+                    <h2>Démarrer</h2>
+                    <button class="welcome-link" id="w-new-file"><span class="codicon codicon-new-file"></span> Nouveau fichier…</button>
+                    <button class="welcome-link" id="w-open-file"><span class="codicon codicon-go-to-file"></span> Ouvrir un fichier…</button>
+                    <button class="welcome-link" id="w-open-folder"><span class="codicon codicon-folder-opened"></span> Ouvrir un dossier…</button>
+                    <button class="welcome-link" id="w-github"><span class="codicon codicon-github"></span> Se connecter à GitHub…</button>
+
+                    <h2 style="margin-top: 28px;">Récents</h2>
+                    <div id="welcome-recents"></div>
+                  </div>
+
+                  <div class="welcome-col">
+                    <h2>Parcours KEYCE CODE</h2>
+                    <div class="walkthrough-card" id="w-card-palette">
+                      <strong>Découvrir la Palette de Commandes</strong>
+                      <span>Appuyez sur Ctrl+Shift+P pour accéder instantanément à toutes les actions.</span>
+                    </div>
+                    <div class="walkthrough-card" id="w-card-terminal">
+                      <strong>Terminal intégré ConPTY</strong>
+                      <span>Exécutez PowerShell, cmd, Python, C/C++, C#, Java ou Node sans quitter l'éditeur.</span>
+                    </div>
+                    <div class="walkthrough-card" id="w-card-exam">
+                      <strong>Mode Examen &amp; Pédagogique</strong>
+                      <span>Désactive l'IA et les extensions avec journalisation d'audit pour les évaluations.</span>
+                    </div>
+                    <label style="display:flex;align-items:center;gap:8px;margin-top:16px;font-size:12.5px;color:var(--text-muted);cursor:pointer;">
+                      <input type="checkbox" id="chk-welcome-startup" checked /> Afficher la page d'accueil au démarrage
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- EMPTY STATE (Screenshot 194855) -->
+            <div class="empty-editor-view" id="empty-editor-view">
+              <img class="empty-watermark" src="keyce-logo.jpeg" alt="KEYCE CODE" />
+              <div class="shortcut-grid">
+                <span>Afficher toutes les commandes</span><span><span class="kbd">Ctrl</span> + <span class="kbd">Shift</span> + <span class="kbd">P</span></span>
+                <span>Ouvrir un fichier</span><span><span class="kbd">Ctrl</span> + <span class="kbd">O</span></span>
+                <span>Enregistrer le fichier</span><span><span class="kbd">Ctrl</span> + <span class="kbd">S</span></span>
+                <span>Basculer le terminal</span><span><span class="kbd">Ctrl</span> + <span class="kbd">J</span></span>
+                <span>Assistant IA</span><span><span class="kbd">Ctrl</span> + <span class="kbd">Alt</span> + <span class="kbd">I</span></span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div class="resizer-h" id="panel-resizer"></div>
+
+        <!-- PANNEAU INFÉRIEUR -->
+        <section class="bottom-panel" id="bottom-panel">
+          <div class="panel-header">
+            <div class="panel-tabs">
+              <button class="panel-tab" data-panel="problems">Problèmes <span id="problems-count">0</span></button>
+              <button class="panel-tab" data-panel="output">Sortie</button>
+              <button class="panel-tab active" data-panel="terminal">Terminal</button>
+              <button class="panel-tab" data-panel="hints">Indices</button>
+            </div>
+            <div class="sidebar-actions">
+              <select id="terminal-profile" class="secondary-btn" style="padding:2px 6px;">
+                <option value="PowerShell">PowerShell</option>
+                <option value="cmd">cmd</option>
+              </select>
+              <button class="icon-btn" id="btn-terminal-stop" title="Arrêter la commande en cours"><span class="codicon codicon-debug-stop"></span></button>
+              <button class="icon-btn" id="btn-panel-clear" title="Effacer"><span class="codicon codicon-clear-all"></span></button>
+              <button class="icon-btn" id="btn-panel-close" title="Fermer le panneau"><span class="codicon codicon-close"></span></button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="panel-pane" id="pane-problems"><div class="console-log" id="problems-log">Aucun problème détecté dans l'espace de travail.</div></div>
+            <div class="panel-pane" id="pane-output"><div class="console-log" id="output-log"></div></div>
+            <div class="panel-pane active" id="pane-terminal">
+              <div class="console-log" id="terminal-log"></div>
+              <div class="terminal-prompt-bar">
+                <span class="codicon codicon-terminal" style="color:var(--accent)"></span>
+                <input id="terminal-input" placeholder="Tapez une commande et appuyez sur Entrée…" />
+              </div>
+            </div>
+            <div class="panel-pane" id="pane-hints">
+              <div class="side-pad">
+                <div class="vsc-input-wrap">
+                  <input class="vsc-input" id="hint-code-input" placeholder="Code d'erreur (ex: CS1002, E0001, SyntaxError)…" />
+                  <button class="secondary-btn" id="btn-get-hint">Expliquer</button>
+                </div>
+                <div id="hint-result" style="font-size:13px;line-height:1.5;color:var(--text-primary);padding-top:4px;"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- BARRE D'ÉTAT (22px) -->
+    <footer class="statusbar">
+      <div class="status-group">
+        <button class="status-item" id="st-branch" title="Branche Git (cliquer pour changer)"><span class="codicon codicon-source-control"></span> <span id="st-branch-name">main</span></button>
+        <button class="status-item" id="st-problems" title="Problèmes"><span class="codicon codicon-error"></span> <span id="st-errors">0</span> &nbsp;<span class="codicon codicon-warning"></span> <span id="st-warnings">0</span></button>
+        <button class="status-item" id="st-learning" title="Basculer Mode Apprentissage"><span class="codicon codicon-mortar-board"></span> <span id="st-learning-label">Apprentissage: OFF</span></button>
+        <button class="status-item" id="st-exam" title="Basculer Mode Examen"><span class="codicon codicon-shield"></span> <span id="st-exam-label">Normal</span></button>
+      </div>
+      <div class="status-group">
+        <button class="status-item" id="st-cursor">Ln 1, Col 1</button>
+        <button class="status-item" id="st-spaces">Espaces: 4</button>
+        <button class="status-item">UTF-8</button>
+        <button class="status-item">CRLF</button>
+        <button class="status-item" id="st-lang" title="Changer le mode de langage (Ctrl+K M)">{ } Texte brut</button>
+        <button class="status-item" id="st-bell" title="Notifications"><span class="codicon codicon-bell"></span></button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- BACKDROP & OVERLAYS -->
+  <div class="overlay-backdrop" id="overlay-backdrop"></div>
+
+  <div class="command-palette" id="command-palette">
+    <div class="palette-input-row">
+      <input id="palette-input" placeholder="Tapez > pour les commandes, : pour aller à une ligne, @ pour les symboles…" />
+    </div>
+    <div class="palette-list" id="palette-list"></div>
+  </div>
+
+  <div class="context-menu" id="context-menu"></div>
+
+  <!-- MODALE PARAMÈTRES (Ctrl+,) -->
+  <div class="modal-dialog" id="settings-modal">
+    <div class="modal-header">
+      <span>Paramètres — KEYCE CODE</span>
+      <button class="icon-btn" id="btn-close-settings"><span class="codicon codicon-close"></span></button>
+    </div>
+    <div class="modal-body">
+      <div class="setting-row">
+        <label>Thème de l'interface</label>
+        <select id="set-theme" class="vsc-input">
+          <option value="Dark">Sombre (Dark Modern)</option>
+          <option value="Light">Clair (Light Modern)</option>
+        </select>
+      </div>
+      <div class="setting-row">
+        <label>Taille de police de l'éditeur</label>
+        <input id="set-fontsize" type="number" min="10" max="28" value="13" class="vsc-input" />
+      </div>
+      <div class="setting-row">
+        <label>Taille de tabulation</label>
+        <input id="set-tabsize" type="number" min="2" max="8" value="4" class="vsc-input" />
+      </div>
+      <div class="setting-row">
+        <label><input id="set-wordwrap" type="checkbox" /> Retour à la ligne automatique (Alt+Z)</label>
+      </div>
+      <div class="setting-row">
+        <label><input id="set-autosave" type="checkbox" /> Enregistrement automatique</label>
+      </div>
+      <div class="setting-row">
+        <label>Délai d’enregistrement automatique (secondes)</label>
+        <input id="set-autosave-delay" type="number" min="10" max="3600" value="60" class="vsc-input" />
+      </div>
+      <div class="setting-row">
+        <label><input id="set-format-on-save" type="checkbox" /> Formater le C# lors de l’enregistrement</label>
+      </div>
+      <div class="setting-row">
+        <label>Modèle Ollama local</label>
+        <input id="set-ollama-model" type="text" class="vsc-input" />
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="secondary-btn" id="btn-cancel-settings">Annuler</button>
+      <button class="primary-btn" id="btn-save-settings" style="width:auto;margin-top:0;">Enregistrer</button>
+    </div>
+  </div>
+
+  <!-- MODALE CONFIGURATION IA (Gemini / Groq / Ollama) -->
+  <div class="modal-dialog" id="ai-config-modal">
+    <div class="modal-header">
+      <span>Configuration des Fournisseurs IA</span>
+      <button class="icon-btn" id="btn-close-aiconfig"><span class="codicon codicon-close"></span></button>
+    </div>
+    <div class="modal-body">
+      <div class="setting-row"><label>Clé API Gemini 1 (laisser vide pour conserver/supprimer)</label><input id="ai-cfg-g1" type="password" class="vsc-input" placeholder="AIza..." /></div>
+      <div class="setting-row"><label>Clé API Gemini 2</label><input id="ai-cfg-g2" type="password" class="vsc-input" placeholder="AIza..." /></div>
+      <div class="setting-row"><label>Modèle Gemini</label><input id="ai-cfg-gmodel" type="text" class="vsc-input" /></div>
+      <div class="setting-row"><label>Clé API Groq 1</label><input id="ai-cfg-q1" type="password" class="vsc-input" placeholder="gsk_..." /></div>
+      <div class="setting-row"><label>Clé API Groq 2</label><input id="ai-cfg-q2" type="password" class="vsc-input" placeholder="gsk_..." /></div>
+      <div class="setting-row"><label>Modèle Groq</label><input id="ai-cfg-qmodel" type="text" class="vsc-input" /></div>
+      <div class="setting-row"><label>Endpoint Ollama local</label><input id="ai-cfg-oep" type="text" class="vsc-input" /></div>
+      <div class="setting-row"><label>Modèle Ollama</label><input id="ai-cfg-omodel" type="text" class="vsc-input" /></div>
+    </div>
+    <div class="modal-footer">
+      <button class="secondary-btn" id="btn-cancel-aiconfig">Annuler</button>
+      <button class="primary-btn" id="btn-save-aiconfig" style="width:auto;margin-top:0;">Enregistrer les clés</button>
+    </div>
+  </div>
+
+  <!-- MODALE APERÇU HTML / CSS / MARKDOWN -->
+  <div class="modal-dialog" id="preview-modal" style="width:min(860px,92vw);height:80vh;">
+    <div class="modal-header">
+      <span id="preview-modal-title">Aperçu</span>
+      <button class="icon-btn" id="btn-close-preview"><span class="codicon codicon-close"></span></button>
+    </div>
+    <div class="modal-body" style="padding:0;flex:1;overflow:hidden;">
+      <iframe id="preview-frame" style="width:100%;height:100%;border:none;background:#ffffff;" sandbox="allow-scripts"></iframe>
+    </div>
+  </div>
+
+  <!-- MONACO LOADER -->
+  <script src="vendor/monaco/vs/loader.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

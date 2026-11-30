@@ -43,6 +43,7 @@ public sealed class Form1 : Form
     private readonly CommandRegistryService commandRegistry = new();
     private readonly GitHubAccountService githubAccountService = new();
     private readonly LiveDiagnosticsCoordinator liveDiagnosticsCoordinator = new();
+    private readonly ExamPolicyService examPolicyService = new();
     private readonly List<DebugBreakpoint> debugBreakpoints = new();
     private readonly HashSet<TabPage> pinnedTabs = new();
     private GitService? gitService;
@@ -62,6 +63,7 @@ public sealed class Form1 : Form
     private ToolStripMenuItem? aiMenu;
     private ToolStrip? toolBar;
     private Image? officialLogo;
+    private Icon? officialIcon;
     private ContextMenuStrip? tabContextMenu;
     private int contextTabIndex = -1;
     private StatusStrip? statusStrip;
@@ -71,6 +73,13 @@ public sealed class Form1 : Form
     private readonly Dictionary<string, Button> activityButtons = new(StringComparer.Ordinal);
     private ToolStripStatusLabel? workspaceStatus;
     private ToolStripStatusLabel? languageStatus;
+    // ── Nouvelles vues (maquettes) ────────────────────────────────────────────
+    private ExtensionsView? extensionsViewPanel;
+    private WelcomeView? welcomeViewPanel;
+    private EmptyEditorView? emptyEditorViewPanel;
+    // ── Compteur erreurs/warnings (maquette 195437) ───────────────────────────
+    private ToolStripStatusLabel? errorCountStatus;
+    private ToolStripStatusLabel? warningCountStatus;
     private readonly RichTextBox output = new() { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.FromArgb(20, 22, 27), ForeColor = Color.Gainsboro, BorderStyle = BorderStyle.None, Font = new Font("Cascadia Mono", 10) };
     private Label? outputHeader;
     private Panel? outputInputBar;
@@ -93,6 +102,8 @@ public sealed class Form1 : Form
         ConfigureAutoSaveTimer();
         Text = "KEYCE CODE"; Width = 1280; Height = 800; MinimumSize = new Size(900, 600);
         BackColor = Color.FromArgb(37, 40, 48); ForeColor = Color.Gainsboro; StartPosition = FormStartPosition.CenterScreen;
+        officialIcon = LoadOfficialIcon();
+        if (officialIcon is not null) Icon = officialIcon;
         BuildLayout();
         Shown += (_, _) => RestoreWorkbenchLayout();
         RestoreSession();
@@ -106,7 +117,7 @@ public sealed class Form1 : Form
         debuggerService.SnapshotUpdated += DebuggerSnapshotUpdated;
         FormClosing += OnFormClosing;
         scriptRunnerService.OutputReceived += ScriptOutputReceived;
-        FormClosed += async (_, _) => { autoSaveTimer.Stop(); autoSaveTimer.Dispose(); liveAnalysisCancellation?.Cancel(); liveDiagnosticsCoordinator.Dispose(); outputViewModel.Stop(); terminalViewModel.Stop(); scriptRunnerService.Stop(); await debuggerService.DisposeAsync(); officialLogo?.Dispose(); };
+        FormClosed += async (_, _) => { autoSaveTimer.Stop(); autoSaveTimer.Dispose(); liveAnalysisCancellation?.Cancel(); liveDiagnosticsCoordinator.Dispose(); outputViewModel.Stop(); terminalViewModel.Stop(); scriptRunnerService.Stop(); await debuggerService.DisposeAsync(); officialLogo?.Dispose(); officialIcon?.Dispose(); };
     }
 
     private void BuildLayout()
@@ -125,6 +136,20 @@ public sealed class Form1 : Form
         Add(fileMenu, "Enregistrer", (_, _) => SaveCurrent(), Keys.Control | Keys.S);
         Add(fileMenu, "Enregistrer tout", (_, _) => SaveAllOpenFiles(), Keys.Control | Keys.Alt | Keys.S);
         Add(fileMenu, "Enregistrer sous…", (_, _) => SaveAs(), Keys.Control | Keys.Shift | Keys.S);
+        // ── Enregistrement automatique (maquette 194922) ─────────────────────
+        var autoSaveItem = new ToolStripMenuItem("Enregistrement automatique")
+        {
+            CheckOnClick = true,
+            Checked = settings.AutoSave
+        };
+        autoSaveItem.CheckedChanged += (_, _) =>
+        {
+            settings.AutoSave = autoSaveItem.Checked;
+            settingsService.Save(settings);
+            ConfigureAutoSaveTimer();
+            status.Text = autoSaveItem.Checked ? "Enregistrement automatique activé." : "Enregistrement automatique désactivé.";
+        };
+        fileMenu.DropDownItems.Add(autoSaveItem);
         fileMenu.DropDownItems.Add(new ToolStripSeparator());
         Add(fileMenu, "Fermer l’onglet", (_, _) => CloseCurrent(), Keys.Control | Keys.W);
         Add(fileMenu, "Fermer tous les onglets", (_, _) => CloseAll(), Keys.Control | Keys.Shift | Keys.W);
@@ -148,14 +173,20 @@ public sealed class Form1 : Form
         Add(editMenu, "Remplacer dans les fichiers…", (_, _) => ReplaceInFiles(), Keys.Control | Keys.Shift | Keys.H);
         var viewMenu = new ToolStripMenuItem("Affichage");
         Add(viewMenu, "Palette de commandes…", (_, _) => ShowCommandPalette(), Keys.Control | Keys.Shift | Keys.P);
+        Add(viewMenu, "Page d'accueil", (_, _) => ShowWelcomePage());
+        viewMenu.DropDownItems.Add(new ToolStripSeparator());
         Add(viewMenu, "Thème sombre", (_, _) => SetTheme("Dark"));
         Add(viewMenu, "Thème clair", (_, _) => SetTheme("Light"));
+        viewMenu.DropDownItems.Add(new ToolStripSeparator());
         Add(viewMenu, "Afficher/masquer la barre latérale", (_, _) => ToggleSidebar(), Keys.Control | Keys.B);
         Add(viewMenu, "Afficher/masquer le panneau", (_, _) => ToggleBottomPanel(), Keys.Control | Keys.J);
+        Add(viewMenu, "Terminal intégré", (_, _) => { if (editorOutputSplit is not null) editorOutputSplit.Panel2Collapsed = false; SelectBottomTab("Terminal"); }, Keys.Control | Keys.OemPipe);
+        Add(viewMenu, "Problèmes (diagnostics)", (_, _) => { if (editorOutputSplit is not null) editorOutputSplit.Panel2Collapsed = false; SelectBottomTab("Compilation"); }, Keys.Control | Keys.Shift | Keys.M);
+        viewMenu.DropDownItems.Add(new ToolStripSeparator());
         Add(viewMenu, "Ouvrir les paramètres…", (_, _) => OpenSettingsDialog());
         Add(viewMenu, "Augmenter la taille du texte", (_, _) => AdjustEditorFontSize(1));
         Add(viewMenu, "Réduire la taille du texte", (_, _) => AdjustEditorFontSize(-1));
-        Add(viewMenu, "Activer/désactiver le retour à la ligne", (_, _) => ToggleWordWrap());
+        Add(viewMenu, "Activer/désactiver le retour à la ligne", (_, _) => ToggleWordWrap(), Keys.Alt | Keys.Z);
         Add(viewMenu, "Tabulations : 2 espaces", (_, _) => SetTabSize(2));
         Add(viewMenu, "Tabulations : 4 espaces", (_, _) => SetTabSize(4));
         Add(viewMenu, "Tabulations : 8 espaces", (_, _) => SetTabSize(8));
@@ -247,6 +278,9 @@ public sealed class Form1 : Form
         sideTabs.TabPages.Add(new TabPage("Explorateur") { Controls = { explorer } });
         sideTabs.TabPages.Add(new TabPage("Recherche") { Controls = { searchView } });
         sideTabs.TabPages.Add(new TabPage("Contrôle source") { Controls = { sourceControl } });
+        // ── Vue Extensions (maquette 195311) ─────────────────────────────────
+        extensionsViewPanel = new ExtensionsView(extensionService);
+        sideTabs.TabPages.Add(new TabPage("Extensions") { Controls = { extensionsViewPanel } });
         split.Panel1.Controls.Add(sideTabs);
         sourceControl.RefreshRequested += async () => await RefreshGitStatusAsync();
         sourceControl.StageRequested += async path => await StageGitPathAsync(path);
@@ -255,6 +289,7 @@ public sealed class Form1 : Form
         sourceControl.ConflictFileRequested += OpenGitConflictFile;
         sourceControl.ConflictResolutionRequested += async (path, resolution) => await ResolveGitConflictAsync(path, resolution);
         sourceControl.CommitRequested += async () => await CommitStagedChangesAsync();
+        sourceControl.CommitWithMessageRequested += async msg => await CommitStagedChangesAsync(msg);
         searchView.SearchRequested += SearchWorkspace;
         searchView.ResultActivated += OpenSearchResult;
         explorer.FileOpenRequested += OpenPath;
@@ -273,7 +308,17 @@ public sealed class Form1 : Form
         var editorOutput = new SplitContainer { Size = new Size(900, 700), Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = 520, BackColor = Color.FromArgb(37, 40, 48), Panel1MinSize = 180, Panel2MinSize = 220 };
         editorOutputSplit = editorOutput;
         ConfigureTabInteractions();
+        emptyEditorViewPanel = new EmptyEditorView(officialLogo) { Visible = false };
+        emptyEditorViewPanel.OpenAiRequested += () => ActivateActivity("IA");
+        emptyEditorViewPanel.ShowCommandsRequested += ShowCommandPalette;
+        emptyEditorViewPanel.OpenRecentRequested += () => ShowWelcomePage();
+        emptyEditorViewPanel.OpenFileRequested += OpenFile;
+        emptyEditorViewPanel.OpenFolderRequested += OpenWorkspace;
+        emptyEditorViewPanel.OpenWelcomeRequested += ShowWelcomePage;
+        tabs.ControlAdded += (_, _) => UpdateEditorEmptyState();
+        tabs.ControlRemoved += (_, _) => BeginInvoke(UpdateEditorEmptyState);
         editorOutput.Panel1.Controls.Add(tabs);
+        editorOutput.Panel1.Controls.Add(emptyEditorViewPanel);
         var outputPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(20, 22, 27) };
         outputPanel.Controls.Add(output);
         outputInputBar = BuildOutputInputBar();
@@ -293,7 +338,17 @@ public sealed class Form1 : Form
         strip.Items.Add(workspaceStatus);
         strip.Items.Add(languageStatus);
         strip.Items.Add(cursorStatus);
+        // ── Compteur erreurs/warnings (maquette 195437) ───────────────────────
+        errorCountStatus = new ToolStripStatusLabel("⊘ 0") { BorderSides = ToolStripStatusLabelBorderSides.Left, Padding = new Padding(8, 0, 8, 0), ToolTipText = "Erreurs de compilation" };
+        warningCountStatus = new ToolStripStatusLabel("⚠ 0") { BorderSides = ToolStripStatusLabelBorderSides.Left, Padding = new Padding(8, 0, 4, 0), ToolTipText = "Avertissements" };
+        errorCountStatus.Click   += (_, _) => { if (editorOutputSplit is not null) editorOutputSplit.Panel2Collapsed = false; SelectBottomTab("Compilation"); };
+        warningCountStatus.Click += (_, _) => { if (editorOutputSplit is not null) editorOutputSplit.Panel2Collapsed = false; SelectBottomTab("Compilation"); };
+        strip.Items.Add(errorCountStatus);
+        strip.Items.Add(warningCountStatus);
         statusStrip = strip;
+        // ── languageStatus cliquable (maquette 195554) ────────────────────────
+        languageStatus.IsLink = true;
+        languageStatus.Click += (_, _) => ShowLanguagePickerMenu();
         activityBar = CreateActivityBar();
         Controls.Add(split); Controls.Add(activityBar); Controls.Add(bar); Controls.Add(menu); Controls.Add(strip);
         bar.Dock = DockStyle.Top; menu.Dock = DockStyle.Top; strip.Dock = DockStyle.Bottom;
@@ -307,16 +362,59 @@ public sealed class Form1 : Form
             UpdateAiContext();
             explorer.SelectFile(PathOf());
         };
-        NewFile();
+        // ── Page d'accueil (maquette 194828) ──────────────────────────────────
+        if (settings.ShowWelcomeOnStartup)
+            ShowWelcomePage();
+        else
+            NewFile();
         RefreshRecentProjectsMenu();
         RefreshExtensions();
         ApplyPedagogicalMode();
     }
 
+    private static string? ResolveBrandAsset(string fileName)
+    {
+        var candidates = new[]
+        {
+            Path.Combine(AppContext.BaseDirectory, "Assets", "Brand", fileName),
+            Path.Combine(Directory.GetCurrentDirectory(), "Assets", "Brand", fileName),
+            Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Assets", "Brand", fileName)
+        };
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
+    private static Icon? LoadOfficialIcon()
+    {
+        if (ResolveBrandAsset("keyce-code.ico") is { } icoPath)
+        {
+            try { return new Icon(icoPath); } catch { }
+        }
+
+        if (ResolveBrandAsset("keyce-code-official.jpeg") is { } jpegPath)
+        {
+            try
+            {
+                using var bmp = new Bitmap(jpegPath);
+                using var resized = new Bitmap(bmp, new Size(32, 32));
+                return Icon.FromHandle(resized.GetHicon());
+            }
+            catch { }
+        }
+
+        try
+        {
+            return Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private static Image? LoadOfficialLogo()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Assets", "Brand", "keyce-code-official.jpeg");
-        if (!File.Exists(path)) return null;
+        var path = ResolveBrandAsset("keyce-code-official.jpeg");
+        if (path is null) return null;
 
         try
         {
@@ -331,8 +429,8 @@ public sealed class Form1 : Form
 
     private static Image? LoadOfficialLogoLarge()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Assets", "Brand", "keyce-code-official.jpeg");
-        if (!File.Exists(path)) return null;
+        var path = ResolveBrandAsset("keyce-code-official.jpeg");
+        if (path is null) return null;
 
         try
         {
@@ -509,10 +607,12 @@ public sealed class Form1 : Form
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Git — diff", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
-    private async Task CommitStagedChangesAsync()
+    private async Task CommitStagedChangesAsync(string? inlineMessage = null)
     {
         if (gitService is null) { status.Text = "Aucun dépôt Git ouvert."; return; }
-        var message = Microsoft.VisualBasic.Interaction.InputBox("Message du commit (changements indexés uniquement) :", "Git — créer un commit");
+        var message = string.IsNullOrWhiteSpace(inlineMessage)
+            ? Microsoft.VisualBasic.Interaction.InputBox("Message du commit (changements indexés uniquement) :", "Git — créer un commit")
+            : inlineMessage;
         if (string.IsNullOrWhiteSpace(message)) return;
         try
         {
@@ -806,6 +906,13 @@ public sealed class Form1 : Form
         var hiddenInExamMode = category is "IA" or "Extensions";
         commandRegistry.Register(category, label, () => action(this, EventArgs.Empty), shortcutText, hiddenInExamMode);
     }
+
+    private static void Add(ContextMenuStrip menu, string label, EventHandler action, Keys shortcut = Keys.None)
+    {
+        var item = new ToolStripMenuItem(label) { ShortcutKeys = shortcut };
+        item.Click += action;
+        menu.Items.Add(item);
+    }
     private static void Button(ToolStrip bar, string label, Action action)
     {
         var item = new ToolStripButton(label)
@@ -854,7 +961,8 @@ public sealed class Form1 : Form
             BackColor = Color.Transparent
         };
         var account = CreateActivityButton("Compte", "●", "Compte GitHub facultatif", async () => await ManageGitHubAccountsAsync());
-        var preferences = CreateActivityButton("Préférences", "⚙", "Paramètres de KEYCE CODE", OpenSettingsDialog);
+        Button? preferences = null;
+        preferences = CreateActivityButton("Préférences", "⚙", "Paramètres et préférences de KEYCE CODE", () => ShowPreferencesMenu(preferences));
         secondary.Controls.Add(account);
         secondary.Controls.Add(preferences);
 
@@ -918,10 +1026,23 @@ public sealed class Form1 : Form
                 status.Text = "Zone d’exécution ouverte : compiler, tester, exécuter ou déboguer.";
                 break;
             case "Extensions":
-                if (invokeCommand) RefreshExtensions();
+                if (examPolicyService.IsFeatureBlocked("EXTENSIONS", settings.ExamMode))
+                {
+                    examPolicyService.RecordEvent("BLOCKED", "Tentative d'accès aux extensions en mode examen");
+                    status.Text = "Extensions bloquées en mode examen.";
+                    return;
+                }
+                ShowSidebarTab("Extensions");
+                if (invokeCommand) { RefreshExtensions(); extensionsViewPanel?.RefreshExtensions(workspace); }
                 status.Text = "Extensions actualisées. Les commandes disponibles sont dans le menu Extensions et la palette.";
                 break;
             case "IA":
+                if (examPolicyService.IsFeatureBlocked("IA", settings.ExamMode))
+                {
+                    examPolicyService.RecordEvent("BLOCKED", "Tentative d'accès à l'assistant IA en mode examen");
+                    status.Text = "Assistant IA bloqué en mode examen.";
+                    return;
+                }
                 if (editorOutputSplit is not null) editorOutputSplit.Panel2Collapsed = false;
                 SelectBottomTab("Assistant IA");
                 break;
@@ -1040,7 +1161,30 @@ public sealed class Form1 : Form
         var commands = commandRegistry.GetPaletteEntries(settings.ExamMode).ToList();
         if (!settings.ExamMode)
             commands.AddRange(extensionService.Commands.Select(command => ($"Extension : {command.Label}", command.Action)));
-        using var palette = new CommandPaletteForm(commands);
+
+        // ── Symboles dans le fichier courant ─────────────────────────────────
+        var editorText = Editor()?.Text ?? string.Empty;
+        var symbolList = codeSymbolService.GetSymbols(editorText);
+        var symbolActions = symbolList.Select<CodeSymbol, (string, Action)>(sym => (sym.Name, () =>
+        {
+            var pos = GetLineStartOffset(editorText, sym.Line);
+            Editor()?.Select(pos, 0);
+        })).ToList();
+
+        // ── Actions des modes spéciaux ────────────────────────────────────────
+        Action<string> gotoLineAction = lineStr =>
+        {
+            if (int.TryParse(lineStr, out var n))
+            {
+                var text = Editor()?.Text ?? string.Empty;
+                var pos  = GetLineStartOffset(text, n);
+                Editor()?.Select(Math.Min(pos, text.Length), 0);
+            }
+        };
+        Action<string> searchTextAction = _ => FindText();
+
+        using var palette = new CommandPaletteForm(commands, symbolActions, gotoLineAction, searchTextAction);
+        if (officialIcon is not null) palette.Icon = officialIcon;
         palette.ShowDialog(this);
     }
     private ICodeEditorSurface? Editor() => EditorOf(tabs.SelectedTab);
@@ -1113,19 +1257,147 @@ public sealed class Form1 : Form
     {
         if (e.Index < 0 || e.Index >= tabs.TabPages.Count) return;
         var page = tabs.TabPages[e.Index];
-        var selected = e.Index == tabs.SelectedIndex;
-        var background = selected ? Color.FromArgb(45, 49, 58) : Color.FromArgb(30, 33, 40);
-        using var backgroundBrush = new SolidBrush(background);
-        e.Graphics.FillRectangle(backgroundBrush, e.Bounds);
-        using var borderPen = new Pen(selected ? Color.FromArgb(0, 160, 220) : Color.FromArgb(60, 64, 72));
-        e.Graphics.DrawRectangle(borderPen, e.Bounds.X, e.Bounds.Y, e.Bounds.Width - 1, e.Bounds.Height - 1);
+        var selected  = e.Index == tabs.SelectedIndex;
+        var isModified = page.Text.EndsWith(" •", StringComparison.Ordinal);
+        var isPinned   = page.Text.StartsWith("📌", StringComparison.Ordinal);
 
+        // ── Arrière-plan ──────────────────────────────────────────────────────
+        var bg = selected ? Color.FromArgb(45, 49, 58) : Color.FromArgb(30, 33, 40);
+        e.Graphics.FillRectangle(new SolidBrush(bg), e.Bounds);
+
+        // ── Bordure supérieure accentuée pour l'onglet actif ─────────────────
+        if (selected)
+            e.Graphics.FillRectangle(new SolidBrush(Color.FromArgb(0, 122, 204)),
+                new Rectangle(e.Bounds.X, e.Bounds.Y, e.Bounds.Width, 2));
+        else
+            e.Graphics.DrawLine(new Pen(Color.FromArgb(55, 60, 70)),
+                e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+
+        // ── Texte (sans le • qui sera redessiné en couleur) ──────────────────
+        var label = page.Text.Replace(" •", "").TrimStart();
+        var textFg = selected ? Color.White : Color.FromArgb(180, 185, 195);
         var textBounds = new Rectangle(e.Bounds.X + 10, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 34), e.Bounds.Height);
-        TextRenderer.DrawText(e.Graphics, page.Text, Font, textBounds, Color.Gainsboro,
+        TextRenderer.DrawText(e.Graphics, label, Font, textBounds, textFg,
             TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+        // ── Point de modification en couleur (maquette 195437) ───────────────
+        if (isModified)
+        {
+            var dotBounds = new Rectangle(e.Bounds.Right - 28, e.Bounds.Y, 14, e.Bounds.Height);
+            TextRenderer.DrawText(e.Graphics, "●", Font, dotBounds, Color.FromArgb(0, 190, 255),
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+
+        // ── Bouton fermer × ──────────────────────────────────────────────────
         var close = CloseGlyphRect(e.Index);
-        TextRenderer.DrawText(e.Graphics, "×", Font, close, Color.Silver,
+        TextRenderer.DrawText(e.Graphics, "×", Font, close, Color.FromArgb(140, 145, 155),
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+    }
+
+    // ── Page d'accueil (maquette 194828) ─────────────────────────────────────
+    private void ShowWelcomePage()
+    {
+        // Réutilise l'onglet existant s'il existe déjà
+        var existing = tabs.TabPages.Cast<TabPage>().FirstOrDefault(t => string.Equals(t.Text, "Accueil", StringComparison.Ordinal));
+        if (existing is not null) { tabs.SelectedTab = existing; return; }
+
+        var dark = !string.Equals(settings.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+        welcomeViewPanel = new WelcomeView(officialLogo, settings.RecentProjects, settings.ShowWelcomeOnStartup);
+        welcomeViewPanel.ApplyTheme(dark);
+        welcomeViewPanel.NewFileRequested      += () => NewFile();
+        welcomeViewPanel.OpenFileRequested     += () => OpenFile();
+        welcomeViewPanel.OpenFolderRequested   += () => OpenWorkspace();
+        welcomeViewPanel.CloneGitRequested     += () => ActivateActivity("Git");
+        welcomeViewPanel.RecentItemRequested   += path => OpenPath(path);
+        welcomeViewPanel.GitHubConnectRequested += async () => await ManageGitHubAccountsAsync();
+        welcomeViewPanel.ShowOnStartupChanged  += show =>
+        {
+            settings.ShowWelcomeOnStartup = show;
+            settingsService.Save(settings);
+        };
+
+        var page = new TabPage("Accueil") { BackColor = Color.FromArgb(30, 33, 40) };
+        page.Controls.Add(welcomeViewPanel);
+        tabs.TabPages.Insert(0, page);
+        tabs.SelectedTab = page;
+        Text = "Accueil — KEYCE CODE";
+    }
+
+    // ── Sélecteur de langage (maquette 195554) ────────────────────────────────
+    private void ShowLanguagePickerMenu()
+    {
+        var languages = new[]
+        {
+            "Texte brut", "C#", "C", "C++", "Python", "JavaScript", "TypeScript",
+            "HTML", "CSS", "JSON", "XML", "Markdown", "SQL", "Bash", "PowerShell",
+            "Java", "PHP", "Ruby", "Go", "Rust"
+        };
+        var menu = new ContextMenuStrip();
+        foreach (var lang in languages)
+        {
+            var captured = lang;
+            var item = new ToolStripMenuItem(lang);
+            item.Click += (_, _) =>
+            {
+                languageStatus!.Text = captured;
+                Editor()?.ApplyLanguage(captured switch
+                {
+                    "C#" => ".cs", "C" => ".c", "C++" => ".cpp", "Python" => ".py",
+                    "JavaScript" => ".js", "TypeScript" => ".ts", "HTML" => ".html",
+                    "CSS" => ".css", "JSON" => ".json", "XML" => ".xml",
+                    "Markdown" => ".md", "SQL" => ".sql", "Bash" => ".sh",
+                    "PowerShell" => ".ps1", "Java" => ".java", "PHP" => ".php",
+                    "Ruby" => ".rb", "Go" => ".go", "Rust" => ".rs",
+                    _ => ".txt"
+                });
+                status.Text = $"Mode de langage changé : {captured}";
+            };
+            menu.Items.Add(item);
+        }
+        // Affiche le menu juste au-dessus de la barre de statut
+        if (statusStrip is not null)
+            menu.Show(statusStrip, new Point(languageStatus?.Bounds.X ?? 0, 0), ToolStripDropDownDirection.AboveRight);
+    }
+
+    // ── État vide de l'éditeur (maquette 194855) ──────────────────────────────
+    private void UpdateEditorEmptyState()
+    {
+        var empty = tabs.TabCount == 0;
+        tabs.Visible = !empty;
+        if (emptyEditorViewPanel is not null)
+            emptyEditorViewPanel.Visible = empty;
+        if (empty)
+            Text = "KEYCE CODE";
+    }
+
+    // ── Menu engrenage Préférences (maquette 195140) ──────────────────────────
+    private void ShowPreferencesMenu(Control? anchor)
+    {
+        var dark = !string.Equals(settings.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+        var menu = new ContextMenuStrip
+        {
+            Renderer = new ToolStripProfessionalRenderer(dark ? new DarkColors() : new LightColors()),
+            BackColor = dark ? Color.FromArgb(37, 40, 48) : Color.White,
+            ForeColor = dark ? Color.Gainsboro : Color.FromArgb(32, 35, 40)
+        };
+        Add(menu, "Palette de commandes…", (_, _) => ShowCommandPalette(), Keys.Control | Keys.Shift | Keys.P);
+        menu.Items.Add(new ToolStripSeparator());
+        Add(menu, "Profils du workspace…", (_, _) => ManageWorkspaceProfiles());
+        Add(menu, "Paramètres", (_, _) => OpenSettingsDialog());
+        Add(menu, "Extensions", (_, _) => ActivateActivity("Extensions"));
+        Add(menu, "Raccourcis clavier", (_, _) => ShowShortcuts());
+        Add(menu, "Registre des outils installés…", (_, _) => ShowToolRegistry());
+        menu.Items.Add(new ToolStripSeparator());
+        var themeItem = new ToolStripMenuItem("Thèmes");
+        Add(themeItem, "Thème sombre", (_, _) => SetTheme("Dark"));
+        Add(themeItem, "Thème clair", (_, _) => SetTheme("Light"));
+        menu.Items.Add(themeItem);
+        Add(menu, "Page d'accueil", (_, _) => ShowWelcomePage());
+
+        if (anchor is not null)
+            menu.Show(anchor, new Point(anchor.Width, 0), ToolStripDropDownDirection.AboveRight);
+        else
+            menu.Show(Cursor.Position);
     }
 
     private void NewFile()
@@ -1288,7 +1560,11 @@ public sealed class Form1 : Form
 
         ApplyWinFormsColors(this, surface, text);
         explorer.ApplyTheme(dark);
+        sourceControl.ApplyTheme(dark);
         aiChatView?.ApplyTheme(dark);
+        extensionsViewPanel?.ApplyTheme(dark);
+        welcomeViewPanel?.ApplyTheme(dark);
+        emptyEditorViewPanel?.ApplyTheme(dark);
         output.BackColor = dark ? Color.FromArgb(20, 22, 27) : Color.White;
         output.ForeColor = dark ? Color.Gainsboro : Color.FromArgb(32, 35, 40);
         if (outputHeader is not null)
@@ -1329,8 +1605,9 @@ public sealed class Form1 : Form
         settings.ExamMode = !settings.ExamMode;
         if (settings.ExamMode) settings.LearningMode = false;
         settingsService.Save(settings);
+        examPolicyService.RecordEvent(settings.ExamMode ? "EXAM_START" : "EXAM_END", $"Workspace={workspace ?? "aucun"}");
         ApplyPedagogicalMode();
-        status.Text = settings.ExamMode ? "Mode examen activé : IA et presse-papiers désactivés." : "Mode examen désactivé.";
+        status.Text = settings.ExamMode ? "Mode examen activé : IA, extensions, terminal et presse-papiers désactivés." : "Mode examen désactivé.";
     }
 
     private void ApplyPedagogicalMode()
@@ -1341,19 +1618,24 @@ public sealed class Form1 : Form
         if (aiChatView is not null)
         {
             aiChatView.SetExamMode(settings.ExamMode);
-            aiChatView.IsEnabled = !settings.ExamMode;
+            aiChatView.IsEnabled = !examPolicyService.IsFeatureBlocked("IA", settings.ExamMode);
         }
         if (aiMenu is not null)
-            foreach (ToolStripItem item in aiMenu.DropDownItems) item.Enabled = !settings.ExamMode;
+            foreach (ToolStripItem item in aiMenu.DropDownItems) item.Enabled = !examPolicyService.IsFeatureBlocked("IA", settings.ExamMode);
         if (extensionsMenu is not null)
-            extensionsMenu.Enabled = !settings.ExamMode;
+            extensionsMenu.Enabled = !examPolicyService.IsFeatureBlocked("EXTENSIONS", settings.ExamMode);
+        if (activityButtons.TryGetValue("Extensions", out var extBtn))
+            extBtn.Enabled = !examPolicyService.IsFeatureBlocked("EXTENSIONS", settings.ExamMode);
+        if (activityButtons.TryGetValue("IA", out var aiBtn))
+            aiBtn.Enabled = !examPolicyService.IsFeatureBlocked("IA", settings.ExamMode);
         var terminalPage = bottomTabs?.TabPages.Cast<TabPage>()
             .FirstOrDefault(page => string.Equals(page.Text, "Terminal", StringComparison.Ordinal));
         if (terminalPage is not null)
         {
-            if (settings.ExamMode) terminalViewModel.Stop();
-            terminalPage.Enabled = !settings.ExamMode;
-            if (settings.ExamMode && bottomTabs?.SelectedTab == terminalPage)
+            var blockTerminal = examPolicyService.IsFeatureBlocked("TERMINAL", settings.ExamMode);
+            if (blockTerminal) terminalViewModel.Stop();
+            terminalPage.Enabled = !blockTerminal;
+            if (blockTerminal && bottomTabs?.SelectedTab == terminalPage)
                 SelectBottomTab("Sortie");
         }
     }
@@ -1436,23 +1718,28 @@ public sealed class Form1 : Form
         {
             Text = "Profils Build / Run / Test / Debug",
             StartPosition = FormStartPosition.CenterParent,
-            MinimumSize = new Size(760, 480),
-            Size = new Size(900, 560),
+            MinimumSize = new Size(820, 520),
+            Size = new Size(960, 620),
             BackColor = Color.FromArgb(37, 40, 48),
             ForeColor = Color.Gainsboro,
-            FormBorderStyle = FormBorderStyle.Sizable
+            FormBorderStyle = FormBorderStyle.Sizable,
+            MaximizeBox = true,
+            MinimizeBox = false
         };
+        if (officialIcon is not null) dialog.Icon = officialIcon;
 
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Padding = new Padding(12), BackColor = dialog.BackColor };
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 210));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 220));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
         var list = new ListBox { Dock = DockStyle.Fill, BackColor = Color.FromArgb(28, 31, 38), ForeColor = Color.Gainsboro, IntegralHeight = false };
-        var editor = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 6, Padding = new Padding(8, 0, 0, 0) };
-        editor.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+
+        var editorScroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(8, 0, 0, 0) };
+        var editor = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 2, RowCount = 6, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+        editor.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 160));
         editor.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (var i = 0; i < 6; i++) editor.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        for (var i = 0; i < 6; i++) editor.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
 
         var name = new TextBox { Dock = DockStyle.Fill };
         var build = new TextBox { Dock = DockStyle.Fill };
@@ -1467,17 +1754,30 @@ public sealed class Form1 : Form
             editor.Controls.Add(new Label { Text = labels[i], AutoSize = true, ForeColor = Color.Gainsboro, Anchor = AnchorStyles.Left }, 0, i);
             editor.Controls.Add(fields[i], 1, i);
         }
+        editorScroll.Controls.Add(editor);
 
-        var newButton = new Button { Text = "Nouveau", AutoSize = true };
-        var presetButton = new Button { Text = "Modèles…", AutoSize = true };
-        var deleteButton = new Button { Text = "Supprimer", AutoSize = true };
-        var activateButton = new Button { Text = "Utiliser ce profil", AutoSize = true };
-        var saveButton = new Button { Text = "Enregistrer", AutoSize = true };
-        var cancelButton = new Button { Text = "Annuler", AutoSize = true, DialogResult = DialogResult.Cancel };
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-        actions.Controls.Add(cancelButton); actions.Controls.Add(saveButton); actions.Controls.Add(activateButton); actions.Controls.Add(deleteButton); actions.Controls.Add(presetButton); actions.Controls.Add(newButton);
+        var newButton = new Button { Text = "＋ Nouveau", Height = 36, AutoSize = true };
+        var presetButton = new Button { Text = "★ Modèles…", Height = 36, AutoSize = true };
+        var deleteButton = new Button { Text = "Supprimer", Height = 36, AutoSize = true };
+        var activateButton = new Button { Text = "Utiliser ce profil", Height = 36, AutoSize = true };
+        var saveButton = new Button { Text = "Enregistrer", Height = 36, Width = 110, DialogResult = DialogResult.OK, Font = new Font("Segoe UI", 9F, FontStyle.Bold) };
+        var cancelButton = new Button { Text = "Annuler", Height = 36, Width = 90, DialogResult = DialogResult.Cancel };
 
-        root.Controls.Add(list, 0, 0); root.Controls.Add(editor, 1, 0); root.Controls.Add(actions, 0, 1); root.SetColumnSpan(actions, 2);
+        var actionsBar = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 8, 0, 4) };
+        var leftButtons = new FlowLayoutPanel { Dock = DockStyle.Left, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
+        leftButtons.Controls.Add(newButton);
+        leftButtons.Controls.Add(presetButton);
+        leftButtons.Controls.Add(deleteButton);
+        leftButtons.Controls.Add(activateButton);
+
+        var rightButtons = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        rightButtons.Controls.Add(cancelButton);
+        rightButtons.Controls.Add(saveButton);
+
+        actionsBar.Controls.Add(leftButtons);
+        actionsBar.Controls.Add(rightButtons);
+
+        root.Controls.Add(list, 0, 0); root.Controls.Add(editorScroll, 1, 0); root.Controls.Add(actionsBar, 0, 1); root.SetColumnSpan(actionsBar, 2);
         dialog.Controls.Add(root);
         dialog.AcceptButton = saveButton; dialog.CancelButton = cancelButton;
 
@@ -1635,25 +1935,36 @@ public sealed class Form1 : Form
         {
             Text = "À propos de KEYCE CODE",
             StartPosition = FormStartPosition.CenterParent,
-            FormBorderStyle = FormBorderStyle.FixedDialog,
-            MaximizeBox = false,
+            FormBorderStyle = FormBorderStyle.Sizable,
+            MaximizeBox = true,
             MinimizeBox = false,
-            ClientSize = new Size(440, 280),
+            ClientSize = new Size(500, 380),
+            MinimumSize = new Size(440, 320),
             BackColor = Color.FromArgb(30, 33, 40),
             ForeColor = Color.Gainsboro
         };
-        var picture = new PictureBox { Dock = DockStyle.Top, Height = 170, SizeMode = PictureBoxSizeMode.Zoom, Image = LoadOfficialLogoLarge() };
+        if (officialIcon is not null) dialog.Icon = officialIcon;
+
+        var bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 56, Padding = new Padding(16, 8, 16, 12) };
+        var okButton = new Button { Text = "Fermer", DialogResult = DialogResult.OK, Width = 110, Height = 34, Dock = DockStyle.Right, Font = new Font("Segoe UI", 9.5F, FontStyle.Bold) };
+        bottomPanel.Controls.Add(okButton);
+
+        var picture = new PictureBox { Dock = DockStyle.Top, Height = 140, SizeMode = PictureBoxSizeMode.Zoom, Image = LoadOfficialLogoLarge() };
         var text = new Label
         {
             Dock = DockStyle.Fill,
             Text = "KEYCE CODE\nÉditeur de code Windows\n\nÉdition, analyse, compilation, terminal et outils de développement intégrés.",
             TextAlign = ContentAlignment.MiddleCenter,
-            Font = new Font("Segoe UI", 10F),
+            Font = new Font("Segoe UI", 10.5F),
             ForeColor = Color.Gainsboro,
             Padding = new Padding(12)
         };
+
         dialog.Controls.Add(text);
         dialog.Controls.Add(picture);
+        dialog.Controls.Add(bottomPanel);
+        dialog.AcceptButton = okButton;
+        dialog.CancelButton = okButton;
         dialog.ShowDialog(this);
         picture.Image?.Dispose();
     }
@@ -1666,6 +1977,7 @@ public sealed class Form1 : Form
     private void ConfigureAi()
     {
         using var dialog = new AiSettingsDialog(settings, secretStore);
+        if (officialIcon is not null) dialog.Icon = officialIcon;
         dialog.ApplyTheme(!string.Equals(settings.Theme, "Light", StringComparison.OrdinalIgnoreCase));
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         dialog.SaveSecrets();
@@ -1679,6 +1991,7 @@ public sealed class Form1 : Form
     private void OpenSettingsDialog()
     {
         using var dialog = new SettingsDialog(settings);
+        if (officialIcon is not null) dialog.Icon = officialIcon;
         dialog.ApplyTheme(!string.Equals(settings.Theme, "Light", StringComparison.OrdinalIgnoreCase));
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         settings = dialog.GetSettings();
@@ -2132,7 +2445,7 @@ public sealed class Form1 : Form
         pinnedTabs.Remove(page);
         tabs.TabPages.Remove(page);
         page.Dispose();
-        if (tabs.TabCount == 0) NewFile();
+        if (tabs.TabCount == 0) UpdateEditorEmptyState();
         else
         {
             tabs.SelectedIndex = Math.Min(index, tabs.TabCount - 1);
@@ -2197,7 +2510,7 @@ public sealed class Form1 : Form
             tabs.TabPages.Remove(page);
             page.Dispose();
         }
-        NewFile();
+        UpdateEditorEmptyState();
         status.Text = "Tous les onglets ont été fermés.";
     }
 
@@ -2205,6 +2518,7 @@ public sealed class Form1 : Form
     {
         var editor = Editor(); if (editor is null) return;
         using var dialog = new SearchReplaceDialog(false);
+        if (officialIcon is not null) dialog.Icon = officialIcon;
         if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Query.Length == 0) return;
         var matches = textSearchService.Find(editor.Text, dialog.Query, dialog.Options);
         var start = editor.SelectionStart + editor.SelectionLength;
@@ -2219,6 +2533,7 @@ public sealed class Form1 : Form
         var editor = Editor();
         if (editor is null) return;
         using var dialog = new SearchReplaceDialog(true);
+        if (officialIcon is not null) dialog.Icon = officialIcon;
         if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Query.Length == 0) return;
         var result = textSearchService.ReplaceAll(editor.Text, dialog.Query, dialog.Replacement, dialog.Options);
         if (result.Count == 0)
@@ -2255,6 +2570,7 @@ public sealed class Form1 : Form
         if (symbols.Count == 0) { status.Text = "Aucun symbole trouvé dans ce fichier."; return; }
         using var palette = new CommandPaletteForm(symbols.Select(symbol =>
             (symbol.Display, (Action)(() => SelectEditorPosition(symbol.Line, symbol.Column)))));
+        if (officialIcon is not null) palette.Icon = officialIcon;
         palette.ShowDialog(this);
     }
 
@@ -2544,6 +2860,11 @@ public sealed class Form1 : Form
                 .ToArray();
             if (matches.Length > 0) editor.SetDiagnostics(matches);
         }
+        // ── Mise à jour du compteur dans la barre de statut ──────────────────
+        var errors   = diagnostics.Count(d => d.Severity == "error");
+        var warnings = diagnostics.Count(d => d.Severity == "warning");
+        if (errorCountStatus is not null)   errorCountStatus.Text   = $"⊘ {errors}";
+        if (warningCountStatus is not null) warningCountStatus.Text = $"⚠ {warnings}";
     }
 
     private static bool PathsReferToSameFile(string openPath, string diagnosticPath, string root)
