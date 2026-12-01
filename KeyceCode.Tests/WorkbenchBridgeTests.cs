@@ -159,4 +159,26 @@ public sealed class WorkbenchBridgeTests
             Assert.Contains("isRunning", messages[2]);
         }
     }
+
+    [Fact(Timeout = 15000)]
+    public async Task RunsJavaScriptThroughTheLanguageRunnerBridge()
+    {
+        var (bridge, messages) = CreateBridge();
+        using (bridge)
+        {
+            var script = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "samples", "javascript", "test.js"));
+            Assert.True(File.Exists(script), "Le script JavaScript d'intégration doit être présent.");
+
+            await bridge.HandleRawMessageAsync(JsonSerializer.Serialize(new
+            {
+                id = "javascript-run",
+                method = "run/file",
+                @params = new { path = script }
+            }));
+
+            Assert.Contains(messages, message => message.Contains("SUCCES : Le script JavaScript", StringComparison.Ordinal));
+            Assert.Contains(messages, message => message.Contains("\"language\":\"JavaScript\"", StringComparison.Ordinal)
+                && message.Contains("\"success\":true", StringComparison.Ordinal));
+        }
+    }
 }

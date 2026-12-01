@@ -347,6 +347,9 @@ paket-files/
 **/__pycache__/
 *.pyc
 
+# Artefacts produits par les tests d'exécution Java de KEYCE CODE
+*.class
+
 # Cake - Uncomment if you are using it
 #tools/**
 #!tools/packages.config

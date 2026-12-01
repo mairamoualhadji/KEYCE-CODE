@@ -723,6 +723,19 @@
     return status;
   }
 
+  async function showNotifications(anchor) {
+    const terminal = await invoke('terminal/status').catch(() => ({ isRunning: false }));
+    const unsaved = state.tabs.filter((tab) => tab.dirty).length;
+    const items = [
+      { label: unsaved ? `● ${unsaved} fichier(s) non enregistré(s)` : '✓ Aucun fichier non enregistré', action: () => { if (unsaved) saveAllOpenTabs(); } },
+      { label: terminal.isRunning ? '● Une commande est en cours dans le terminal' : '✓ Terminal disponible', action: () => activateBottomTab('terminal') },
+      { label: state.gitHubAccounts.length ? `✓ GitHub : ${state.gitHubAccounts[0]}` : 'GitHub non connecté', action: () => document.getElementById('btn-account-menu').click() },
+      { label: state.examMode ? '● Mode Examen actif' : 'Mode normal actif', action: () => {} },
+      { label: state.learningMode ? '✓ Mode Apprentissage actif' : 'Mode Apprentissage inactif', action: toggleLearningMode }
+    ];
+    showContextMenu(anchor, items);
+  }
+
   async function runWorkspaceTests() {
     document.getElementById('output-log').textContent = '';
     activateBottomTab('output');
@@ -1116,6 +1129,53 @@
     });
   }
 
+  let shortcutsRegistered = false;
+  function registerGlobalShortcuts() {
+    if (shortcutsRegistered) return;
+    shortcutsRegistered = true;
+
+    // Capture est volontaire : Monaco peut arrêter la propagation au niveau de
+    // son éditeur. Les raccourcis du workbench doivent rester disponibles quel
+    // que soit le contrôle actuellement sélectionné.
+    document.addEventListener('keydown', async (e) => {
+      const key = e.key.toLowerCase();
+      const run = (action) => { e.preventDefault(); action(); };
+      const active = getActiveTab();
+
+      if (e.ctrlKey && e.shiftKey && key === 'p') return run(() => openPalette('>'));
+      if (e.ctrlKey && e.shiftKey && key === 'b') return run(() => runActiveFile(true));
+      if (e.ctrlKey && e.shiftKey && key === 'e') return run(() => activateActivity('explorer'));
+      if (e.ctrlKey && e.shiftKey && key === 'f') return run(() => activateActivity('search'));
+      if (e.ctrlKey && e.shiftKey && key === 'g') return run(() => activateActivity('git'));
+      if (e.ctrlKey && e.shiftKey && key === 'x') return run(() => activateActivity('extensions'));
+      if (e.ctrlKey && e.altKey && key === 's') return run(() => saveAllOpenTabs());
+      if (e.ctrlKey && e.altKey && key === 'i') return run(() => activateActivity('ai'));
+      if (e.ctrlKey && key === 'p') return run(() => openPalette(''));
+      if (e.ctrlKey && key === 'o') return run(async () => { const file = await invoke('workspace/pickFile'); if (file) openOrFocusTab(file); });
+      if (e.ctrlKey && key === 'n') return run(() => openOrFocusTab({ name: 'sans-titre.txt', content: '' }));
+      if (e.ctrlKey && e.shiftKey && key === 's') return run(async () => { const tab = getActiveTab(); if (!tab) return; tab.path = null; await saveActiveTab(); });
+      if (e.ctrlKey && key === 's') return run(() => saveActiveTab());
+      if (e.ctrlKey && key === 'w') return run(() => { if (state.activeTabId) closeTab(state.activeTabId); });
+      if (e.ctrlKey && key === 'b') return run(() => setSidebarVisible(!state.sidebarVisible));
+      if (e.ctrlKey && key === 'j') return run(() => setPanelVisible(!state.panelVisible));
+      if (e.ctrlKey && key === ',') return run(() => openSettingsModal());
+      if (e.ctrlKey && key === 'g') return run(() => openPalette(':'));
+      if (e.ctrlKey && key === '/') return run(() => monacoEditor?.trigger('', 'editor.action.commentLine'));
+      if (e.ctrlKey && key === 'f') return run(() => monacoEditor?.trigger('', 'actions.find'));
+      if (e.ctrlKey && key === 'h') return run(() => monacoEditor?.trigger('', 'editor.action.startFindReplaceAction'));
+      if (e.altKey && key === 'z') return run(() => { state.wordWrap = !state.wordWrap; monacoEditor?.updateOptions({ wordWrap: state.wordWrap ? 'on' : 'off' }); });
+      if (e.shiftKey && e.altKey && key === 'f') return run(() => formatActiveDocument());
+      if (e.key === 'F2') return run(() => renameActiveSymbol());
+      if (e.key === 'F5') return run(() => runActiveFile(false));
+      if (e.key === 'F9' && monacoEditor?.getPosition()) return run(() => toggleBreakpointAtLine(monacoEditor.getPosition().lineNumber));
+      if (e.key === 'Escape') return run(() => closeOverlays());
+
+      // Garde la variable active utile pour les débogueurs sans modifier les
+      // touches de saisie ordinaires de Monaco ou du terminal.
+      void active;
+    }, true);
+  }
+
   // ==================== BOOTSTRAP ====================
   async function bootstrap() {
     // Afficher immédiatement la page d'accueil (avant tout appel réseau)
@@ -1131,6 +1191,11 @@
         </div>`;
       return;
     }
+
+    // Les menus et raccourcis ne dépendent pas de la restauration d'un ancien
+    // projet. Ils restent donc disponibles même si ce projet a été supprimé,
+    // déplacé ou contient une erreur d'accès.
+    registerGlobalShortcuts();
 
     setupResizers();
 
@@ -1214,8 +1279,16 @@
     }
 
     if (init.workspace) {
-      const tree = await invoke('workspace/listTree', { path: init.workspace });
-      applyWorkspaceLoaded({ workspace: init.workspace, workspaceName: init.workspaceName, tree });
+      try {
+        const tree = await invoke('workspace/listTree', { path: init.workspace });
+        applyWorkspaceLoaded({ workspace: init.workspace, workspaceName: init.workspaceName, tree });
+      } catch (err) {
+        console.error('[workspace/restore] Erreur:', err);
+        appendLog('output-log', `[Workspace] Impossible de restaurer le projet précédent : ${err.message}\n`);
+        state.workspace = null;
+        state.workspaceName = null;
+        showStage('welcome');
+      }
     } else {
       // Pas de workspace ouvert → page d'accueil
       showStage('welcome');
@@ -1418,6 +1491,7 @@
       closeOverlays();
     };
     document.getElementById('st-exam').onclick = toggleExamMode;
+    document.getElementById('st-bell').onclick = (e) => showNotifications(e.currentTarget);
     document.getElementById('st-problems').onclick = () => activateBottomTab('problems');
     document.getElementById('btn-panel-close').onclick = () => setPanelVisible(false);
     document.getElementById('btn-panel-clear').onclick = () => { document.getElementById('terminal-log').textContent = ''; document.getElementById('output-log').textContent = ''; };
@@ -1594,20 +1668,6 @@
       if (e.key === 'Enter') document.querySelector('#palette-list .palette-item.selected')?.click();
     });
 
-    window.addEventListener('keydown', (e) => {
-      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'p') { e.preventDefault(); openPalette('>'); }
-      else if (e.ctrlKey && e.key.toLowerCase() === 'p') { e.preventDefault(); openPalette(''); }
-      else if (e.ctrlKey && e.key === ',') { e.preventDefault(); openSettingsModal(); }
-      else if (e.ctrlKey && e.key.toLowerCase() === 's') { e.preventDefault(); saveActiveTab(); }
-      else if (e.ctrlKey && e.key.toLowerCase() === 'b') { e.preventDefault(); setSidebarVisible(!state.sidebarVisible); }
-      else if (e.ctrlKey && e.key.toLowerCase() === 'j') { e.preventDefault(); setPanelVisible(!state.panelVisible); }
-      else if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'i') { e.preventDefault(); activateActivity('ai'); }
-      else if (e.shiftKey && e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); formatActiveDocument(); }
-      else if (e.key === 'F2') { e.preventDefault(); renameActiveSymbol(); }
-      else if (e.key === 'F5') { e.preventDefault(); runActiveFile(false); }
-      else if (e.key === 'F9' && monacoEditor?.getPosition()) { e.preventDefault(); toggleBreakpointAtLine(monacoEditor.getPosition().lineNumber); }
-      else if (e.key === 'Escape') { closeOverlays(); }
-    });
   }
 
   // Une erreur de démarrage ne doit jamais rendre tous les boutons inertes
