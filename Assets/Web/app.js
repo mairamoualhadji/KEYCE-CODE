@@ -1769,8 +1769,26 @@
         commitChanges();
       }
     });
-    document.getElementById('btn-git-pull').onclick = async () => { await invoke('git/pull'); refreshGit(); };
-    document.getElementById('btn-git-push').onclick = async () => { await invoke('git/push'); refreshGit(); };
+    const pullButton = document.getElementById('btn-git-pull');
+    const pushButton = document.getElementById('btn-git-push');
+    const runGitRemoteAction = async (button, operation, label, successMessage) => {
+      if (button.disabled) return;
+      button.disabled = true;
+      setCommitStatus(`${label} en cours…`);
+      try {
+        const result = await invoke(`git/${operation}`, {}, 120000);
+        await refreshGit();
+        setCommitStatus(`${successMessage}${result.branch ? ` (${result.branch})` : ''}.`, 'success');
+      } catch (err) {
+        setCommitStatus(`${label} impossible : ${err.message}`, 'error');
+      } finally {
+        button.disabled = false;
+      }
+    };
+    pullButton.title = 'Récupérer les commits de la branche distante';
+    pushButton.title = 'Envoyer les commits locaux vers GitHub';
+    pullButton.onclick = () => runGitRemoteAction(pullButton, 'pull', 'Pull', 'Pull terminé');
+    pushButton.onclick = () => runGitRemoteAction(pushButton, 'push', 'Push', 'Push terminé');
     document.getElementById('btn-ext-refresh').onclick = refreshExtensions;
     document.getElementById('btn-ai-send').onclick = sendAiPrompt;
     document.getElementById('btn-ai-new').onclick = () => {
