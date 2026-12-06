@@ -72,26 +72,39 @@ public sealed class ToolDetectionService
             return null;
 
         var toolName = Path.GetFileNameWithoutExtension(executable).ToLowerInvariant();
-        var arguments = toolName switch
-        {
-            "go" => "version",
-            "lua" => "-v",
-            _ => "--version"
-        };
-
         try
         {
-            using var process = Process.Start(new ProcessStartInfo
+            var startInfo = new ProcessStartInfo
             {
                 FileName = path,
-                Arguments = arguments,
                 WorkingDirectory = Environment.CurrentDirectory,
                 UseShellExecute = false,
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 CreateNoWindow = true
-            });
+            };
+
+            if (toolName is "powershell" or "pwsh")
+            {
+                startInfo.ArgumentList.Add("-NoLogo");
+                startInfo.ArgumentList.Add("-NoProfile");
+                startInfo.ArgumentList.Add("-NonInteractive");
+                startInfo.ArgumentList.Add("-Command");
+                startInfo.ArgumentList.Add("$PSVersionTable.PSVersion.ToString()");
+            }
+            else
+            {
+                var arguments = toolName switch
+                {
+                    "go" => "version",
+                    "lua" => "-v",
+                    _ => "--version"
+                };
+                startInfo.ArgumentList.Add(arguments);
+            }
+
+            using var process = Process.Start(startInfo);
             if (process is null) return null;
 
             try { process.StandardInput.Close(); } catch { }
@@ -104,9 +117,11 @@ public sealed class ToolDetectionService
                 return null;
             }
 
+            if (process.ExitCode != 0) return null;
+
             Task.WaitAll([stdoutTask, stderrTask], millisecondsTimeout: 1000);
             var output = stdoutTask.IsCompletedSuccessfully ? stdoutTask.Result : string.Empty;
-            if (string.IsNullOrWhiteSpace(output) && stderrTask.IsCompletedSuccessfully)
+            if (string.IsNullOrWhiteSpace(output) && stderrTask.IsCompletedSuccessfully && process.ExitCode == 0)
                 output = stderrTask.Result;
 
             return output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();

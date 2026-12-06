@@ -10,14 +10,25 @@ public sealed class OllamaChatServiceTests
     [Fact]
     public async Task ChatAsync_ReturnsAssistantContent()
     {
-        using var client = new HttpClient(new FakeHandler("{\"message\":{\"role\":\"assistant\",\"content\":\"Bonjour\"}}"));
-        var answer = await new OllamaChatService(client).ChatAsync("http://localhost:11434", "qwen2.5:7b", [("user", "Bonjour")]);
+        string? requestBody = null;
+        using var client = new HttpClient(new FakeHandler(
+            "{\"message\":{\"role\":\"assistant\",\"content\":\"Bonjour\"}}",
+            body => requestBody = body));
+        var answer = await new OllamaChatService(client).ChatAsync("http://localhost:11434", "qwen2.5:3b", [("user", "Bonjour")]);
         Assert.Equal("Bonjour", answer);
+        using var request = System.Text.Json.JsonDocument.Parse(requestBody!);
+        Assert.Equal("qwen2.5:3b", request.RootElement.GetProperty("model").GetString());
     }
 
-    private sealed class FakeHandler(string body) : HttpMessageHandler
+    private sealed class FakeHandler(string body, Action<string>? onRequest = null) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(System.Text.Json.JsonSerializer.Deserialize<object>(body)) });
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Content is not null) onRequest?.Invoke(await request.Content.ReadAsStringAsync(cancellationToken));
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(System.Text.Json.JsonSerializer.Deserialize<object>(body))
+            };
+        }
     }
 }

@@ -38,7 +38,7 @@
       <div class="titlebar-right">
         <div class="layout-toggles">
           <button class="icon-btn" id="btn-toggle-sidebar" title="Barre latérale (Ctrl+B)"><span class="codicon codicon-layout-sidebar-left"></span></button>
-          <button class="icon-btn" id="btn-toggle-panel" title="Panneau inférieur (Ctrl+J)"><span class="codicon codicon-layout-panel"></span></button>
+          <button class="icon-btn" id="btn-toggle-panel" title="Panneau inférieur (Ctrl+J ou Ctrl+ù)"><span class="codicon codicon-layout-panel"></span></button>
           <button class="icon-btn" id="btn-toggle-theme" title="Basculer Thème Sombre / Clair"><span class="codicon codicon-color-mode"></span></button>
         </div>
         <div class="window-controls">
@@ -143,6 +143,7 @@
             <button class="primary-btn" id="btn-git-commit" style="margin-top:0">
               <span class="codicon codicon-check"></span> Valider (Commit)
             </button>
+            <div id="git-commit-status" class="git-commit-status" role="status" aria-live="polite"></div>
           </div>
           <div class="sidebar-content" id="git-files-list"></div>
         </div>
@@ -216,6 +217,7 @@
           <div class="sidebar-header">
             <span>ASSISTANT IA KEYCE</span>
             <div class="sidebar-actions">
+              <button class="icon-btn" id="btn-ai-new" title="Nouvelle conversation"><span class="codicon codicon-clear-all"></span></button>
               <button class="toggle-chip active" id="ai-mode-chat" title="Mode Discussion">Chat</button>
               <button class="toggle-chip" id="ai-mode-agent" title="Mode Agent (modifie le projet)">Agent</button>
             </div>
@@ -248,7 +250,7 @@
           <div class="tabs-bar">
             <div class="tabs-list" id="tabs-list"></div>
             <div class="tabs-actions">
-              <button class="icon-btn" id="btn-tab-run" title="Exécuter le fichier actif (F5)"><span class="codicon codicon-play"></span></button>
+              <button class="icon-btn" id="btn-tab-run" title="Lancer le projet (F5)"><span class="codicon codicon-play"></span></button>
               <button class="icon-btn" id="btn-tab-build" title="Compiler (Ctrl+Shift+B)"><span class="codicon codicon-tools"></span></button>
               <button class="icon-btn" id="btn-tab-analyze" title="Analyser le code (Roslyn)"><span class="codicon codicon-search-fuzzy"></span></button>
               <button class="icon-btn" id="btn-tab-tests" title="Exécuter les tests"><span class="codicon codicon-beaker"></span></button>
@@ -316,7 +318,7 @@
                 <span>Afficher toutes les commandes</span><span><span class="kbd">Ctrl</span> + <span class="kbd">Shift</span> + <span class="kbd">P</span></span>
                 <span>Ouvrir un fichier</span><span><span class="kbd">Ctrl</span> + <span class="kbd">O</span></span>
                 <span>Enregistrer le fichier</span><span><span class="kbd">Ctrl</span> + <span class="kbd">S</span></span>
-                <span>Basculer le terminal</span><span><span class="kbd">Ctrl</span> + <span class="kbd">J</span></span>
+                <span>Basculer le terminal</span><span><span class="kbd">Ctrl</span> + <span class="kbd">J</span> / <span class="kbd">ù</span></span>
                 <span>Assistant IA</span><span><span class="kbd">Ctrl</span> + <span class="kbd">Alt</span> + <span class="kbd">I</span></span>
               </div>
             </div>
@@ -351,6 +353,7 @@
               <div class="console-log" id="terminal-log"></div>
               <div class="terminal-prompt-bar">
                 <span class="codicon codicon-terminal" style="color:var(--accent)"></span>
+                <span id="terminal-working-directory" title="Dossier courant du terminal">~</span>
                 <input id="terminal-input" placeholder="Tapez une commande et appuyez sur Entrée…" />
               </div>
             </div>
@@ -452,14 +455,17 @@
       <button class="icon-btn" id="btn-close-aiconfig"><span class="codicon codicon-close"></span></button>
     </div>
     <div class="modal-body">
-      <div class="setting-row"><label>Clé API Gemini 1 (laisser vide pour conserver/supprimer)</label><input id="ai-cfg-g1" type="password" class="vsc-input" placeholder="AIza..." /></div>
+      <div style="font-size:12px;color:var(--text-muted);padding:0 0 8px;">Les clés déjà enregistrées restent chiffrées et masquées. Laissez un champ vide pour conserver sa clé.</div>
+      <div class="setting-row"><label>Clé API Gemini 1 (vide = conserver)</label><input id="ai-cfg-g1" type="password" class="vsc-input" placeholder="AIza..." /></div>
       <div class="setting-row"><label>Clé API Gemini 2</label><input id="ai-cfg-g2" type="password" class="vsc-input" placeholder="AIza..." /></div>
       <div class="setting-row"><label>Modèle Gemini</label><input id="ai-cfg-gmodel" type="text" class="vsc-input" /></div>
       <div class="setting-row"><label>Clé API Groq 1</label><input id="ai-cfg-q1" type="password" class="vsc-input" placeholder="gsk_..." /></div>
       <div class="setting-row"><label>Clé API Groq 2</label><input id="ai-cfg-q2" type="password" class="vsc-input" placeholder="gsk_..." /></div>
       <div class="setting-row"><label>Modèle Groq</label><input id="ai-cfg-qmodel" type="text" class="vsc-input" /></div>
+      <div class="setting-row"><label>Fournisseur utilisé par le Chat</label><select id="ai-cfg-provider" class="vsc-input"><option value="Auto">Automatique (API d’abord, Ollama en secours)</option><option value="Ollama">Ollama local uniquement</option><option value="Cloud">API Gemini / Groq uniquement</option></select></div>
       <div class="setting-row"><label>Endpoint Ollama local</label><input id="ai-cfg-oep" type="text" class="vsc-input" /></div>
       <div class="setting-row"><label>Modèle Ollama</label><input id="ai-cfg-omodel" type="text" class="vsc-input" /></div>
+      <div id="ai-config-status" role="status" aria-live="polite" style="min-height:20px;padding:8px 0;font-size:12px;color:var(--text-muted);"></div>
     </div>
     <div class="modal-footer">
       <button class="secondary-btn" id="btn-cancel-aiconfig">Annuler</button>

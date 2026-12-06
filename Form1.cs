@@ -18,7 +18,7 @@ public sealed class Form1 : Form
     private readonly FileService fileService = new();
     private readonly SettingsService settingsService = new();
     private readonly System.Windows.Forms.Timer autoSaveTimer = new();
-    private readonly ISecretStore secretStore = new WindowsCredentialStore();
+    private readonly ISecretStore secretStore = new FallbackSecretStore(new WindowsCredentialStore(), new DpapiSecretStore());
     private AiRouterService aiRouter = new([]);
     private AppSettings settings = new();
     private readonly CodeAnalysisService codeAnalysisService = new();
@@ -2276,7 +2276,9 @@ public sealed class Form1 : Form
 
     private bool TrySetProjectPath()
     {
-        var path = workspace ?? PathOf();
+        // Lancer/compiler doit suivre le document actif. Sinon, l’ancien workspace
+        // reste prioritaire et F5 repart dans le mauvais dossier après ouverture d’un autre fichier.
+        var path = PathOf() ?? workspace;
         if (string.IsNullOrWhiteSpace(path))
         {
             MessageBox.Show(this, "Ouvrez un projet, un dossier ou un fichier avant de compiler.", "KEYCE CODE", MessageBoxButtons.OK, MessageBoxIcon.Information);

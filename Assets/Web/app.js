@@ -22,13 +22,13 @@
     }
   });
 
-  function invoke(method, params = {}) {
+  function invoke(method, params = {}, timeoutMs = 10000) {
     const id = `req_${++reqSeq}`;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const timer = timeoutMs > 0 ? setTimeout(() => {
         pending.delete(id);
-        reject(new Error(`Timeout (10s) : ${method}`));
-      }, 10000);
+        reject(new Error(`Timeout (${Math.round(timeoutMs / 1000)}s) : ${method}`));
+      }, timeoutMs) : null;
       pending.set(id, {
         resolve: (r) => { clearTimeout(timer); resolve(r); },
         reject: (e) => { clearTimeout(timer); reject(e); }
@@ -61,7 +61,7 @@
     examMode: false,
     learningMode: false,
     showWelcome: true,
-    ollamaModel: 'qwen2.5:7b',
+    ollamaModel: 'qwen2.5:3b',
     workspace: null,
     workspaceName: null,
     recentProjects: [],
@@ -418,11 +418,22 @@
   function applyWorkspaceLoaded(res) {
     state.workspace = res.workspace;
     state.workspaceName = res.workspaceName;
+    updateTerminalWorkingDirectory(res.workspace);
+    const terminalLog = document.getElementById('terminal-log');
+    if (terminalLog) terminalLog.textContent = `Dossier du projet : ${res.workspace}\n`;
+    activateBottomTab('terminal');
     document.getElementById('titlebar-workspace-label').textContent = `${res.workspaceName} — KEYCE CODE`;
     document.getElementById('explorer-title').textContent = res.workspaceName.toUpperCase();
     renderTreeNodes(document.getElementById('explorer-tree'), res.tree || [], 0);
     if (!getActiveTab()) showStage('empty');
     refreshGit();
+  }
+
+  function updateTerminalWorkingDirectory(path) {
+    const label = document.getElementById('terminal-working-directory');
+    if (!label) return;
+    label.textContent = path || '~';
+    label.title = path || 'Dossier courant du terminal';
   }
 
   async function refreshTree() {
@@ -595,7 +606,8 @@
   async function runActiveFile(buildOnly = false) {
     const tab = getActiveTab();
     if (!tab || !tab.path) {
-      appendLog('output-log', 'Enregistrez le fichier avant de le compiler ou de l’exécuter.\n');
+      if (state.workspace) return runProject(buildOnly);
+      appendLog('output-log', 'Enregistrez le fichier ou ouvrez un projet avant de le compiler ou de l’exécuter.\n');
       activateBottomTab('output');
       return;
     }
@@ -607,6 +619,68 @@
       updateDiagnostics(res.diagnostics || []);
     } catch (err) {
       appendLog('output-log', `\n[Erreur] ${err.message}\n`);
+    }
+  }
+
+  async function runProject(buildOnly = false) {
+    const path = state.workspace || getActiveTab()?.path;
+    if (!path) {
+      appendLog('output-log', 'Ouvrez un dossier ou une solution avant de lancer le projet.\n');
+      activateBottomTab('output');
+      return;
+    }
+    updateTerminalWorkingDirectory(state.workspace || path);
+    if (buildOnly) {
+      document.getElementById('output-log').textContent = '';
+      activateBottomTab('output');
+      try {
+        const res = await invoke('run/build', { path });
+        updateDiagnostics(res.diagnostics || []);
+      } catch (err) {
+        appendLog('output-log', `\n[Erreur] ${err.message}\n`);
+      }
+      return;
+    }
+
+    document.getElementById('terminal-log').textContent = '';
+    activateBottomTab('terminal');
+    appendLog('terminal-log', `${state.workspace || path}> dotnet run\n`);
+    try {
+      const res = await invoke('run/project', { path }, 0);
+      if (res?.project) updateTerminalWorkingDirectory(state.workspace || path);
+      if (!res?.success && res?.exitCode !== undefined)
+        appendLog('terminal-log', `\nLe programme s’est terminé avec le code ${res.exitCode}.\n`);
+    } catch (err) {
+      appendLog('terminal-log', `\n[Erreur] ${err.message}\n`);
+    }
+  }
+
+  async function connectGitHub(forceLogin = false) {
+    try {
+      const status = await invoke('github/status');
+      if (!status.available) {
+        appendLog('output-log', `[GitHub] Git Credential Manager est indisponible${status.error ? ` : ${status.error}` : '. Installez ou mettez à jour Git for Windows, puis réessayez.'}\n`);
+        activateBottomTab('output');
+        return;
+      }
+      state.gitHubAccounts = status.accounts || [];
+      if (state.gitHubAccounts.length && !forceLogin) {
+        const storeNote = status.credentialStore === 'dpapi' ? ' Le stockage sécurisé DPAPI est utilisé car le coffre Windows est inaccessible.' : '';
+        appendLog('output-log', `[GitHub] Le compte ${state.gitHubAccounts[0]} est déjà connecté. Les opérations Git peuvent réutiliser ses identifiants.${storeNote}\n`);
+        activateBottomTab('output');
+        return;
+      }
+      const result = await invoke('github/login', {}, 0);
+      state.gitHubAccounts = result.accounts || [];
+      appendLog('output-log', result.error
+        ? `[GitHub] ${result.error}\n`
+        : state.gitHubAccounts.length
+        ? `[GitHub] Connecté avec le compte ${state.gitHubAccounts[0]}.${status.credentialStore === 'dpapi' ? ' Stockage sécurisé DPAPI utilisé car le coffre Windows est inaccessible.' : ' Les opérations Git pourront utiliser ces identifiants.'}\n`
+        : '[GitHub] La connexion s’est terminée, mais aucun compte n’a été retourné par Git Credential Manager.\n');
+      activateBottomTab('output');
+    } catch (err) {
+      appendLog('output-log', `[GitHub] Connexion impossible : ${err.message}\n`);
+      activateBottomTab('output');
     }
   }
 
@@ -777,32 +851,51 @@
       : 'Aucun problème détecté dans l’espace de travail.';
   }
 
+  const aiConversation = [];
+  let aiRequestInProgress = false;
+
   async function sendAiPrompt() {
+    if (aiRequestInProgress) return;
     const input = document.getElementById('ai-prompt');
     const prompt = input.value.trim();
     if (!prompt) return;
     input.value = '';
     const box = document.getElementById('ai-messages');
     box.innerHTML += `<div class="ai-msg user">${escapeHtml(prompt)}</div>`;
+    const pendingMessage = document.createElement('div');
+    pendingMessage.className = 'ai-msg assistant';
+    pendingMessage.textContent = 'KEYCE IA réfléchit…';
+    box.appendChild(pendingMessage);
+    const sendButton = document.getElementById('btn-ai-send');
+    sendButton.disabled = true;
+    aiRequestInProgress = true;
     box.scrollTop = box.scrollHeight;
 
     const tab = getActiveTab();
     try {
       if (state.aiMode === 'agent') {
-        const plan = await invoke('ai/generatePlan', { prompt });
-        const summary = (plan.changes || []).map((c) => `• ${c.relativePath}`).join('\n') || 'Aucune modification proposée.';
-        box.innerHTML += `<div class="ai-msg assistant"><div class="ai-meta">AGENT IA (${plan.count} fichier(s))</div>${escapeHtml(summary)}</div>`;
+        const plan = await invoke('ai/generatePlan', { prompt }, 300000);
+        pendingMessage.remove();
+        const summary = (plan.changes || []).map((c) => `--- ${c.relativePath} ---\n${c.preview || '(aperçu non disponible)'}`).join('\n\n') || 'Aucune modification proposée.';
+        box.innerHTML += `<div class="ai-msg assistant"><div class="ai-meta">AGENT IA — aperçu de ${plan.count} fichier(s)</div><pre class="ai-plan-preview">${escapeHtml(summary)}</pre><div class="ai-meta">Vérifie l’aperçu puis clique sur « Appliquer le plan » pour écrire les fichiers.</div></div>`;
         document.getElementById('ai-agent-actions').style.display = plan.count > 0 ? 'flex' : 'none';
       } else {
         const res = await invoke('ai/chat', {
           prompt,
+          history: aiConversation.slice(-20),
           activeFile: tab?.path || null,
           activeContent: tab?.content || null
-        });
+        }, 300000);
+        pendingMessage.remove();
         box.innerHTML += `<div class="ai-msg assistant"><div class="ai-meta">${escapeHtml(res.provider)} • ${escapeHtml(res.model)}</div>${escapeHtml(res.content)}</div>`;
+        aiConversation.push({ role: 'user', content: prompt }, { role: 'assistant', content: res.content });
       }
     } catch (err) {
+      pendingMessage.remove();
       box.innerHTML += `<div class="ai-msg error">${escapeHtml(err.message)}</div>`;
+    } finally {
+      aiRequestInProgress = false;
+      sendButton.disabled = false;
     }
     box.scrollTop = box.scrollHeight;
   }
@@ -821,8 +914,9 @@
     { label: 'Préférences : Paramètres…', shortcut: 'Ctrl+,', action: () => openSettingsModal() },
     { label: 'Préférences : Thème Sombre (Dark Modern)', shortcut: '', action: () => applyTheme('Dark') },
     { label: 'Préférences : Thème Clair (Light Modern)', shortcut: '', action: () => applyTheme('Light') },
-    { label: 'Exécuter : Lancer le fichier actif', shortcut: 'F5', action: () => runActiveFile(false) },
-    { label: 'Exécuter : Compiler le projet', shortcut: 'Ctrl+Shift+B', action: () => runActiveFile(true) },
+    { label: 'Exécuter : Lancer le projet', shortcut: 'F5', action: () => runProject(false) },
+    { label: 'Exécuter : Compiler le projet', shortcut: 'Ctrl+Shift+B', action: () => runProject(true) },
+    { label: 'Exécuter : Lancer le fichier actif', action: () => runActiveFile(false) },
     { label: 'Exécuter : Démarrer le débogage (vsdbg)', shortcut: '', action: startDebuggingSession },
     { label: 'Tests : Exécuter les tests du projet', shortcut: '', action: runWorkspaceTests },
     { label: 'Outils : Inspecter les outils installés', shortcut: '', action: showInstalledTools },
@@ -871,14 +965,16 @@
     document.getElementById('ai-cfg-g1').placeholder = cfg.hasGemini1 ? '•••••• (configurée)' : 'AIza...';
     document.getElementById('ai-cfg-g2').value = '';
     document.getElementById('ai-cfg-g2').placeholder = cfg.hasGemini2 ? '•••••• (configurée)' : 'AIza...';
-    document.getElementById('ai-cfg-gmodel').value = cfg.geminiModel || 'gemini-2.5-flash';
+    document.getElementById('ai-cfg-gmodel').value = cfg.geminiModel || 'gemini-3.5-flash-lite';
     document.getElementById('ai-cfg-q1').value = '';
     document.getElementById('ai-cfg-q1').placeholder = cfg.hasGroq1 ? '•••••• (configurée)' : 'gsk_...';
     document.getElementById('ai-cfg-q2').value = '';
     document.getElementById('ai-cfg-q2').placeholder = cfg.hasGroq2 ? '•••••• (configurée)' : 'gsk_...';
     document.getElementById('ai-cfg-qmodel').value = cfg.groqModel || 'llama-3.1-8b-instant';
     document.getElementById('ai-cfg-oep').value = cfg.ollamaEndpoint || 'http://localhost:11434';
-    document.getElementById('ai-cfg-omodel').value = cfg.ollamaModel || 'qwen2.5:7b';
+    document.getElementById('ai-cfg-omodel').value = cfg.ollamaModel || 'qwen2.5:3b';
+    document.getElementById('ai-cfg-provider').value = cfg.aiProviderPreference || 'Auto';
+    document.getElementById('ai-config-status').textContent = '';
     document.getElementById('overlay-backdrop').classList.add('visible');
     document.getElementById('ai-config-modal').classList.add('visible');
   }
@@ -1032,13 +1128,28 @@
     menu.innerHTML = '';
     items.forEach((it) => {
       if (it.sep) {
-        menu.innerHTML += '<div class="context-sep"></div>';
+        const separator = document.createElement('div');
+        separator.className = 'context-sep';
+        separator.setAttribute('role', 'separator');
+        menu.appendChild(separator);
         return;
       }
-      const row = document.createElement('div');
+      const row = document.createElement('button');
+      row.type = 'button';
       row.className = 'context-item';
+      row.setAttribute('role', 'menuitem');
       row.innerHTML = `<span>${escapeHtml(it.label)}</span><span class="palette-shortcut">${escapeHtml(it.shortcut || '')}</span>`;
-      row.onclick = () => { closeOverlays(); it.action(); };
+      row.onclick = async () => {
+        closeOverlays();
+        try {
+          await it.action();
+        } catch (err) {
+          const message = err?.message || String(err);
+          console.error(`[Menu ${it.label}]`, err);
+          appendLog('output-log', `[Menu] ${it.label} : ${message}\n`);
+          activateBottomTab('output');
+        }
+      };
       menu.appendChild(row);
     });
 
@@ -1143,7 +1254,7 @@
       const active = getActiveTab();
 
       if (e.ctrlKey && e.shiftKey && key === 'p') return run(() => openPalette('>'));
-      if (e.ctrlKey && e.shiftKey && key === 'b') return run(() => runActiveFile(true));
+      if (e.ctrlKey && e.shiftKey && key === 'b') return run(() => runProject(true));
       if (e.ctrlKey && e.shiftKey && key === 'e') return run(() => activateActivity('explorer'));
       if (e.ctrlKey && e.shiftKey && key === 'f') return run(() => activateActivity('search'));
       if (e.ctrlKey && e.shiftKey && key === 'g') return run(() => activateActivity('git'));
@@ -1158,6 +1269,16 @@
       if (e.ctrlKey && key === 'w') return run(() => { if (state.activeTabId) closeTab(state.activeTabId); });
       if (e.ctrlKey && key === 'b') return run(() => setSidebarVisible(!state.sidebarVisible));
       if (e.ctrlKey && key === 'j') return run(() => setPanelVisible(!state.panelVisible));
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && (key === 'ù' || key === '%' || ['Backquote', 'IntlBackslash', 'Quote'].includes(e.code))) {
+        return run(() => {
+          const opening = !state.panelVisible;
+          setPanelVisible(opening);
+          if (opening) {
+            activateBottomTab('terminal');
+            document.getElementById('terminal-input')?.focus();
+          }
+        });
+      }
       if (e.ctrlKey && key === ',') return run(() => openSettingsModal());
       if (e.ctrlKey && key === 'g') return run(() => openPalette(':'));
       if (e.ctrlKey && key === '/') return run(() => monacoEditor?.trigger('', 'editor.action.commentLine'));
@@ -1166,7 +1287,7 @@
       if (e.altKey && key === 'z') return run(() => { state.wordWrap = !state.wordWrap; monacoEditor?.updateOptions({ wordWrap: state.wordWrap ? 'on' : 'off' }); });
       if (e.shiftKey && e.altKey && key === 'f') return run(() => formatActiveDocument());
       if (e.key === 'F2') return run(() => renameActiveSymbol());
-      if (e.key === 'F5') return run(() => runActiveFile(false));
+      if (e.key === 'F5') return run(() => runProject(false));
       if (e.key === 'F9' && monacoEditor?.getPosition()) return run(() => toggleBreakpointAtLine(monacoEditor.getPosition().lineNumber));
       if (e.key === 'Escape') return run(() => closeOverlays());
 
@@ -1196,6 +1317,117 @@
     // projet. Ils restent donc disponibles même si ce projet a été supprimé,
     // déplacé ou contient une erreur d'accès.
     registerGlobalShortcuts();
+
+    // Brancher immédiatement les menus : leur disponibilité ne dépend pas
+    // du chargement du workspace, de Monaco ou de l'initialisation des vues.
+    document.querySelectorAll('.menu-trigger').forEach((btn) => {
+      btn.onclick = () => {
+        const m = btn.dataset.menu;
+        const map = {
+          file: [
+            { label: 'Nouveau fichier', shortcut: 'Ctrl+N', action: () => openOrFocusTab({ name: 'sans-titre.txt', content: '' }) },
+            { label: 'Nouveau projet C#…', action: async () => { const name = prompt('Nom du projet C# :', 'MonProjet'); if (!name) return; const r = await invoke('workspace/newCSharpProject', { name }); if (r?.workspace) applyWorkspaceLoaded(r); } },
+            { label: 'Ouvrir un fichier…', shortcut: 'Ctrl+O', action: async () => { const f = await invoke('workspace/pickFile'); if (f) openOrFocusTab(f); } },
+            { label: 'Ouvrir un dossier…', action: openFolderDialog },
+            { label: 'Effacer les projets récents', action: () => invoke('workspace/clearRecent') },
+            { sep: true },
+            { label: 'Enregistrer', shortcut: 'Ctrl+S', action: saveActiveTab },
+            { label: 'Enregistrer tout', shortcut: 'Ctrl+Alt+S', action: saveAllOpenTabs },
+            { label: 'Enregistrer sous…', action: async () => { const t = getActiveTab(); if (!t) return; t.path = null; await saveActiveTab(); } },
+            { label: state.autoSave ? '✓ Enregistrement automatique' : 'Enregistrement automatique', action: () => { state.autoSave = !state.autoSave; invoke('settings/update', { autoSave: state.autoSave }); } },
+            { sep: true },
+            { label: 'Fermer l’onglet', shortcut: 'Ctrl+W', action: () => { if (state.activeTabId) closeTab(state.activeTabId); } },
+            { label: 'Fermer tous les onglets', action: closeAllTabs },
+            { label: 'Quitter', action: () => invoke('window/close') }
+          ],
+          edit: [
+            { label: 'Annuler', shortcut: 'Ctrl+Z', action: () => monacoEditor?.trigger('', 'undo') },
+            { label: 'Rétablir', shortcut: 'Ctrl+Y', action: () => monacoEditor?.trigger('', 'redo') },
+            { label: 'Commenter / décommenter', shortcut: 'Ctrl+/', action: () => monacoEditor?.trigger('', 'editor.action.commentLine') },
+            { sep: true },
+            { label: 'Rechercher…', shortcut: 'Ctrl+F', action: () => monacoEditor?.trigger('', 'actions.find') },
+            { label: 'Remplacer…', shortcut: 'Ctrl+H', action: () => monacoEditor?.trigger('', 'editor.action.startFindReplaceAction') },
+            { label: 'Aller à la ligne…', shortcut: 'Ctrl+G', action: () => openPalette(':') },
+            { label: 'Aller au symbole…', shortcut: 'Ctrl+Shift+O', action: () => openPalette('@') },
+            { sep: true },
+            { label: 'Renommer le symbole', shortcut: 'F2', action: renameActiveSymbol },
+            { label: 'Trouver les références', shortcut: 'Shift+F12', action: findSymbolReferences },
+            { label: 'Formater le document (C#)', shortcut: 'Shift+Alt+F', action: formatActiveDocument },
+            { label: 'Rechercher dans les fichiers', shortcut: 'Ctrl+Shift+F', action: () => activateActivity('search') }
+          ],
+          view: [
+            { label: 'Palette de commandes…', shortcut: 'Ctrl+Shift+P', action: () => openPalette('>') },
+            { label: 'Page d’accueil', action: () => { state.activeTabId = null; renderTabs(); showStage('welcome'); } },
+            { sep: true },
+            { label: 'Thème sombre', action: () => applyTheme('Dark') },
+            { label: 'Thème clair', action: () => applyTheme('Light') },
+            { sep: true },
+            { label: 'Barre latérale', shortcut: 'Ctrl+B', action: () => setSidebarVisible(!state.sidebarVisible) },
+            { label: 'Panneau inférieur', shortcut: 'Ctrl+J', action: () => setPanelVisible(!state.panelVisible) },
+            { label: 'Terminal intégré', shortcut: 'Ctrl+ù', action: () => { activateBottomTab('terminal'); document.getElementById('terminal-input')?.focus(); } },
+            { label: 'Problèmes (diagnostics)', action: () => activateBottomTab('problems') },
+            { sep: true },
+            { label: 'Paramètres…', shortcut: 'Ctrl+,', action: openSettingsModal },
+            { label: 'Augmenter la taille du texte', action: () => adjustFontSize(1) },
+            { label: 'Réduire la taille du texte', action: () => adjustFontSize(-1) },
+            { label: 'Retour à la ligne', shortcut: 'Alt+Z', action: () => { state.wordWrap = !state.wordWrap; monacoEditor?.updateOptions({ wordWrap: state.wordWrap ? 'on' : 'off' }); } }
+          ],
+          run: [
+            { label: 'Lancer le projet', shortcut: 'F5', action: () => runProject(false) },
+            { label: 'Compiler le projet', shortcut: 'Ctrl+Shift+B', action: () => runProject(true) },
+            { label: 'Exécuter le fichier actif', action: () => runActiveFile(false) },
+            { label: 'Analyser le code (Roslyn)', action: analyzeActiveCode },
+            { label: 'Lancer les tests du projet', action: runWorkspaceTests },
+            { label: 'Aperçu HTML / CSS / Markdown', action: openPreview },
+            { sep: true },
+            { label: 'Ajouter/retirer point d’arrêt', shortcut: 'F9', action: () => { if (monacoEditor?.getPosition()) toggleBreakpointAtLine(monacoEditor.getPosition().lineNumber); } },
+            { label: 'Démarrer le débogage (vsdbg)', action: startDebuggingSession },
+            { label: 'Arrêter l’exécution', action: () => invoke('run/stop') },
+            { label: 'Envoyer une saisie (stdin)…', action: async () => { const text = prompt('Saisie à envoyer au programme :'); if (text !== null) await invoke('run/sendInput', { text }); } }
+          ],
+          git: [
+            { label: 'Actualiser l’état', action: refreshGit },
+            { label: 'Afficher le diff complet', action: async () => { const d = await invoke('git/diffAll', { staged: false }); activateBottomTab('output'); document.getElementById('output-log').textContent = d.diff || 'Aucune différence.'; } },
+            { label: 'Afficher l’historique', action: showGitHistory },
+            { sep: true },
+            { label: 'Récupérer (fetch)', action: async () => { await invoke('git/fetch'); refreshGit(); } },
+            { label: 'Tirer (pull)', action: async () => { await invoke('git/pull'); refreshGit(); } },
+            { label: 'Envoyer (push)', action: async () => { await invoke('git/push'); refreshGit(); } },
+            { label: 'Mettre de côté (stash)', action: async () => { await invoke('git/stash'); refreshGit(); } },
+            { label: 'Restaurer le stash', action: async () => { await invoke('git/stashPop'); refreshGit(); } },
+            { sep: true },
+            { label: 'Créer une branche…', action: async () => { const name = prompt('Nom de la nouvelle branche :'); if (name) { await invoke('git/createBranch', { name }); refreshGit(); } } },
+            { label: 'Fusionner une branche…', action: async () => { const branch = prompt('Branche à fusionner dans la branche courante :'); if (branch) { await invoke('git/merge', { branch }); refreshGit(); } } },
+            { label: 'Rebaser sur une branche…', action: async () => { const branch = prompt('Branche de référence :'); if (branch) { await invoke('git/rebase', { branch }); refreshGit(); } } },
+            { label: 'Connecter GitHub…', action: connectGitHub }
+          ],
+          ai: [
+            { label: 'Ouvrir l’assistant IA', shortcut: 'Ctrl+Alt+I', action: () => activateActivity('ai') },
+            { label: 'Configurer Gemini / Groq / Ollama…', action: openAiConfigModal },
+            { sep: true },
+            { label: 'Agent : proposer une modification', action: () => { activateActivity('ai'); document.getElementById('ai-mode-agent').click(); } },
+            { label: 'Agent : annuler la dernière modification', action: () => invoke('ai/restorePlan') }
+          ],
+          extensions: [
+            { label: 'Afficher les extensions', action: () => activateActivity('extensions') },
+            { label: 'Ouvrir le dossier des extensions', action: () => invoke('extensions/openFolder') }
+          ],
+          pedagogy: [
+            { label: state.learningMode ? '✓ Mode Apprentissage actif' : 'Activer le Mode Apprentissage', action: toggleLearningMode },
+            { label: state.examMode ? '✓ Mode Examen actif' : 'Activer le Mode Examen', action: toggleExamMode },
+            { label: 'Consulter les indices d’erreurs', action: () => activateBottomTab('hints') }
+          ],
+          help: [
+            { label: 'Page d’accueil', action: () => { state.activeTabId = null; renderTabs(); showStage('welcome'); } },
+            { label: 'Registre des outils installés…', action: showInstalledTools },
+            { label: 'À propos de KEYCE CODE', action: () => alert('KEYCE CODE v1.0.0\nÉditeur pédagogique .NET 10 + WebView2 + Monaco Editor') }
+          ]
+        };
+        showContextMenu(btn, map[m] || []);
+      };
+    });
+
+
 
     setupResizers();
 
@@ -1241,7 +1473,7 @@
     state.autoSave = !!init.settings?.autoSave;
     state.autoSaveDelaySeconds = init.settings?.autoSaveDelaySeconds || 60;
     state.formatOnSave = !!init.settings?.formatOnSave;
-    state.ollamaModel = init.settings?.ollamaModel || 'qwen2.5:7b';
+    state.ollamaModel = init.settings?.ollamaModel || 'qwen2.5:3b';
     state.examMode = !!init.settings?.examMode;
     state.learningMode = !!init.settings?.learningMode;
     state.showWelcome = init.settings?.showWelcomeOnStartup !== false;
@@ -1343,7 +1575,7 @@
     document.getElementById('w-new-file').onclick = () => openOrFocusTab({ name: 'sans-titre.txt', content: '' });
     document.getElementById('w-open-file').onclick = async () => { const f = await invoke('workspace/pickFile'); if (f) openOrFocusTab(f); };
     document.getElementById('w-open-folder').onclick = openFolderDialog;
-    document.getElementById('w-github').onclick = () => invoke('github/login');
+    document.getElementById('w-github').onclick = connectGitHub;
     document.getElementById('w-card-palette').onclick = () => openPalette('>');
     document.getElementById('w-card-terminal').onclick = () => activateBottomTab('terminal');
     document.getElementById('w-card-exam').onclick = toggleExamMode;
@@ -1354,8 +1586,8 @@
     };
 
     document.getElementById('btn-tab-welcome').onclick = () => { state.activeTabId = null; renderTabs(); showStage('welcome'); };
-    document.getElementById('btn-tab-run').onclick = () => runActiveFile(false);
-    document.getElementById('btn-tab-build').onclick = () => runActiveFile(true);
+    document.getElementById('btn-tab-run').onclick = () => runProject(false);
+    document.getElementById('btn-tab-build').onclick = () => runProject(true);
     document.getElementById('btn-tab-analyze').onclick = analyzeActiveCode;
     document.getElementById('btn-tab-tests').onclick = runWorkspaceTests;
     document.getElementById('btn-tab-preview').onclick = openPreview;
@@ -1364,19 +1596,50 @@
       showContextMenu(e.currentTarget, [2, 4, 8].map((n) => ({ label: `Tabulations : ${n} espaces`, action: () => setTabSize(n) })));
     };
     document.getElementById('st-branch').onclick = async (e) => {
-      const branches = await invoke('git/branches');
-      if (!branches?.length) return;
-      showContextMenu(e.currentTarget, branches.map((b) => ({
-        label: `${b.isCurrent ? '✓ ' : ''}${b.name}`,
-        action: async () => { await invoke('git/checkout', { name: b.name }); refreshGit(); }
-      })));
+      const anchor = e.currentTarget;
+      // Give immediate feedback and show the Git view before waiting for the
+      // bridge. Otherwise a slow Git process makes this status-bar control
+      // look like it did not react to the click.
+      activateActivity('git');
+      showContextMenu(anchor, [{ label: 'Chargement des branches Git…', action: () => {} }]);
+      try {
+        const branches = await invoke('git/branches');
+        if (!branches?.length) {
+          showContextMenu(anchor, [
+            { label: state.workspace ? 'Aucune branche trouvée dans ce dépôt' : 'Ouvrez un dossier de projet', action: () => {} },
+            { sep: true },
+            { label: 'Afficher le contrôle de code source', action: () => activateActivity('git') }
+          ]);
+          return;
+        }
+        showContextMenu(anchor, [
+          ...branches.map((b) => ({
+            label: `${b.isCurrent ? '✓ ' : ''}${b.name}`,
+            action: async () => { await invoke('git/checkout', { name: b.name }); refreshGit(); }
+          })),
+          { sep: true },
+          { label: 'Ouvrir le contrôle de code source', action: () => {
+            if (state.activeActivity !== 'git' || !state.sidebarVisible) activateActivity('git');
+            else refreshGit();
+          } }
+        ]);
+      } catch (err) {
+        appendLog('output-log', `[Git] Impossible de charger les branches : ${err.message}\n`);
+        showContextMenu(anchor, [
+          { label: 'Impossible de charger les branches', action: () => {} },
+          { label: 'Afficher le détail dans Sortie', action: () => activateBottomTab('output') }
+        ]);
+      }
     };
     document.getElementById('btn-close-aiconfig').onclick = closeOverlays;
     document.getElementById('btn-cancel-aiconfig').onclick = closeOverlays;
     document.getElementById('btn-save-aiconfig').onclick = async () => {
+      const saveButton = document.getElementById('btn-save-aiconfig');
+      const status = document.getElementById('ai-config-status');
       const payload = {
         ollamaEndpoint: document.getElementById('ai-cfg-oep').value.trim(),
         ollamaModel: document.getElementById('ai-cfg-omodel').value.trim(),
+        aiProviderPreference: document.getElementById('ai-cfg-provider').value,
         geminiModel: document.getElementById('ai-cfg-gmodel').value.trim(),
         groqModel: document.getElementById('ai-cfg-qmodel').value.trim()
       };
@@ -1384,12 +1647,31 @@
       const g2 = document.getElementById('ai-cfg-g2').value; if (g2) payload.geminiKey2 = g2;
       const q1 = document.getElementById('ai-cfg-q1').value; if (q1) payload.groqKey1 = q1;
       const q2 = document.getElementById('ai-cfg-q2').value; if (q2) payload.groqKey2 = q2;
-      await invoke('ai/saveConfig', payload);
-      closeOverlays();
+      saveButton.disabled = true;
+      status.textContent = 'Enregistrement de la configuration…';
+      try {
+        await invoke('ai/saveConfig', payload);
+        const saved = await invoke('ai/getConfig');
+        for (const [id, configured, hint] of [
+          ['ai-cfg-g1', saved.hasGemini1, 'AIza...'],
+          ['ai-cfg-g2', saved.hasGemini2, 'AIza...'],
+          ['ai-cfg-q1', saved.hasGroq1, 'gsk_...'],
+          ['ai-cfg-q2', saved.hasGroq2, 'gsk_...']
+        ]) {
+          const input = document.getElementById(id);
+          input.value = '';
+          input.placeholder = configured ? '•••••• (clé enregistrée)' : hint;
+        }
+        status.textContent = 'Configuration enregistrée. Les clés sont chiffrées et masquées ; le champ vide les conserve.';
+      } catch (err) {
+        status.textContent = `Échec de l’enregistrement : ${err.message}`;
+      } finally {
+        saveButton.disabled = false;
+      }
     };
     document.getElementById('btn-close-preview').onclick = closeOverlays;
-    document.getElementById('btn-side-run').onclick = () => runActiveFile(false);
-    document.getElementById('btn-side-build').onclick = () => runActiveFile(true);
+    document.getElementById('btn-side-run').onclick = () => runProject(false);
+    document.getElementById('btn-side-build').onclick = () => runProject(true);
     document.getElementById('btn-side-tests').onclick = runWorkspaceTests;
     document.getElementById('btn-side-debug').onclick = startDebuggingSession;
     document.getElementById('btn-side-stop').onclick = () => invoke('run/stop');
@@ -1435,17 +1717,67 @@
 
     document.getElementById('btn-git-refresh').onclick = refreshGit;
     document.getElementById('btn-git-history').onclick = showGitHistory;
-    document.getElementById('btn-git-commit').onclick = async () => {
-      const msg = document.getElementById('git-commit-msg').value.trim();
-      if (!msg) return;
-      await invoke('git/commit', { message: msg });
-      document.getElementById('git-commit-msg').value = '';
-      refreshGit();
+    const commitButton = document.getElementById('btn-git-commit');
+    const commitMessage = document.getElementById('git-commit-msg');
+    const commitStatus = document.getElementById('git-commit-status');
+    const setCommitStatus = (message, kind = '') => {
+      commitStatus.textContent = message;
+      commitStatus.className = `git-commit-status${kind ? ` ${kind}` : ''}`;
     };
+    const commitChanges = async () => {
+      if (commitButton.disabled) return;
+      const message = commitMessage.value.trim();
+      if (!message) {
+        setCommitStatus('Écris un message de commit avant de valider.', 'error');
+        commitMessage.focus();
+        return;
+      }
+
+      commitButton.disabled = true;
+      try {
+        const status = await invoke('git/status');
+        const files = status.files || [];
+        if (!files.length) {
+          setCommitStatus('Aucun changement à valider.', 'error');
+          return;
+        }
+
+        // Smart commit: when nothing was staged individually, include all
+        // visible working-tree changes. If the user staged selected files,
+        // preserve that selection and leave the remaining changes untouched.
+        const hasStagedFiles = files.some(file => file.staged);
+        if (!hasStagedFiles) {
+          setCommitStatus('Indexation des changements…');
+          await invoke('git/stage', { path: '.' });
+        }
+
+        setCommitStatus('Création du commit local…');
+        const result = await invoke('git/commit', { message });
+        commitMessage.value = '';
+        await refreshGit();
+        setCommitStatus(`Commit local créé sur ${result.branch || status.branch}. Utilise ↑ pour l’envoyer sur GitHub.`, 'success');
+      } catch (err) {
+        setCommitStatus(`Commit impossible : ${err.message}`, 'error');
+      } finally {
+        commitButton.disabled = false;
+      }
+    };
+    commitButton.onclick = commitChanges;
+    commitMessage.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        commitChanges();
+      }
+    });
     document.getElementById('btn-git-pull').onclick = async () => { await invoke('git/pull'); refreshGit(); };
     document.getElementById('btn-git-push').onclick = async () => { await invoke('git/push'); refreshGit(); };
     document.getElementById('btn-ext-refresh').onclick = refreshExtensions;
     document.getElementById('btn-ai-send').onclick = sendAiPrompt;
+    document.getElementById('btn-ai-new').onclick = () => {
+      aiConversation.length = 0;
+      document.getElementById('ai-messages').innerHTML = '<div class="ai-msg assistant"><div class="ai-meta">KEYCE IA</div>Nouvelle conversation. Pose-moi une question sur le fichier ouvert.</div>';
+      document.getElementById('ai-agent-actions').style.display = 'none';
+    };
     document.getElementById('ai-mode-chat').onclick = () => {
       state.aiMode = 'chat';
       document.getElementById('ai-mode-chat').classList.add('active');
@@ -1476,7 +1808,7 @@
       const autoSave = document.getElementById('set-autosave').checked;
       const autoSaveDelaySeconds = Math.max(10, parseInt(document.getElementById('set-autosave-delay').value, 10) || 60);
       const formatOnSave = document.getElementById('set-format-on-save').checked;
-      const ollamaModel = document.getElementById('set-ollama-model').value.trim() || 'qwen2.5:7b';
+      const ollamaModel = document.getElementById('set-ollama-model').value.trim() || 'qwen2.5:3b';
       state.editorFontSize = editorFontSize;
       state.tabSize = tabSize;
       state.wordWrap = wordWrap;
@@ -1508,8 +1840,11 @@
       appendLog('terminal-log', `\n> ${cmd}\n`);
       try {
         const status = await invoke('terminal/status');
+        updateTerminalWorkingDirectory(status.workingDirectory || state.workspace);
         if (status.isRunning) await invoke('terminal/sendInput', { text: cmd });
-        else await invoke('terminal/exec', { command: cmd });
+        else await invoke('terminal/exec', { command: cmd }, 0);
+        const afterCommand = await invoke('terminal/status');
+        updateTerminalWorkingDirectory(afterCommand.workingDirectory || state.workspace);
       } catch (err) {
         appendLog('terminal-log', `[Terminal] ${err.message}\n`);
       }
@@ -1548,119 +1883,34 @@
     };
 
     document.getElementById('btn-account-menu').onclick = async (e) => {
-      const status = await invoke('github/status').catch(() => ({ available: false, accounts: state.gitHubAccounts }));
+      const anchor = e.currentTarget;
+      showContextMenu(anchor, [{ label: 'Vérification du compte GitHub…', action: () => {} }]);
+      let status;
+      try {
+        status = await invoke('github/status');
+      } catch (err) {
+        appendLog('output-log', `[GitHub] Impossible de vérifier le compte : ${err.message}\n`);
+        showContextMenu(anchor, [{ label: 'Échec de la vérification GitHub', action: () => activateBottomTab('output') }]);
+        return;
+      }
       state.gitHubAccounts = status.accounts || [];
       const acc = state.gitHubAccounts[0];
-      showContextMenu(e.currentTarget, acc
-        ? [{ label: `Connecté : ${acc}`, action: () => {} }, { label: 'Se déconnecter de GitHub', action: async () => { await invoke('github/logout', { login: acc }); state.gitHubAccounts = []; } }]
-        : [{ label: status.available ? 'Se connecter à GitHub…' : 'GitHub CLI indisponible : installer gh', action: () => { if (status.available) invoke('github/login'); } }]);
-    };
-
-    document.querySelectorAll('.menu-trigger').forEach((btn) => {
-      btn.onclick = () => {
-        const m = btn.dataset.menu;
-        const map = {
-          file: [
-            { label: 'Nouveau fichier', shortcut: 'Ctrl+N', action: () => openOrFocusTab({ name: 'sans-titre.txt', content: '' }) },
-            { label: 'Nouveau projet C#…', action: async () => { const name = prompt('Nom du projet C# :', 'MonProjet'); if (!name) return; const r = await invoke('workspace/newCSharpProject', { name }); if (r?.workspace) applyWorkspaceLoaded(r); } },
-            { label: 'Ouvrir un fichier…', shortcut: 'Ctrl+O', action: async () => { const f = await invoke('workspace/pickFile'); if (f) openOrFocusTab(f); } },
-            { label: 'Ouvrir un dossier…', action: openFolderDialog },
-            { label: 'Effacer les projets récents', action: () => invoke('workspace/clearRecent') },
-            { sep: true },
-            { label: 'Enregistrer', shortcut: 'Ctrl+S', action: saveActiveTab },
-            { label: 'Enregistrer tout', shortcut: 'Ctrl+Alt+S', action: saveAllOpenTabs },
-            { label: 'Enregistrer sous…', action: async () => { const t = getActiveTab(); if (!t) return; t.path = null; await saveActiveTab(); } },
-            { label: state.autoSave ? '✓ Enregistrement automatique' : 'Enregistrement automatique', action: () => { state.autoSave = !state.autoSave; invoke('settings/update', { autoSave: state.autoSave }); } },
-            { sep: true },
-            { label: 'Fermer l’onglet', shortcut: 'Ctrl+W', action: () => { if (state.activeTabId) closeTab(state.activeTabId); } },
-            { label: 'Fermer tous les onglets', action: closeAllTabs },
-            { label: 'Quitter', action: () => invoke('window/close') }
-          ],
-          edit: [
-            { label: 'Annuler', shortcut: 'Ctrl+Z', action: () => monacoEditor?.trigger('', 'undo') },
-            { label: 'Rétablir', shortcut: 'Ctrl+Y', action: () => monacoEditor?.trigger('', 'redo') },
-            { label: 'Commenter / décommenter', shortcut: 'Ctrl+/', action: () => monacoEditor?.trigger('', 'editor.action.commentLine') },
-            { sep: true },
-            { label: 'Rechercher…', shortcut: 'Ctrl+F', action: () => monacoEditor?.trigger('', 'actions.find') },
-            { label: 'Remplacer…', shortcut: 'Ctrl+H', action: () => monacoEditor?.trigger('', 'editor.action.startFindReplaceAction') },
-            { label: 'Aller à la ligne…', shortcut: 'Ctrl+G', action: () => openPalette(':') },
-            { label: 'Aller au symbole…', shortcut: 'Ctrl+Shift+O', action: () => openPalette('@') },
-            { sep: true },
-            { label: 'Renommer le symbole', shortcut: 'F2', action: renameActiveSymbol },
-            { label: 'Trouver les références', shortcut: 'Shift+F12', action: findSymbolReferences },
-            { label: 'Formater le document (C#)', shortcut: 'Shift+Alt+F', action: formatActiveDocument },
-            { label: 'Rechercher dans les fichiers', shortcut: 'Ctrl+Shift+F', action: () => activateActivity('search') }
-          ],
-          view: [
-            { label: 'Palette de commandes…', shortcut: 'Ctrl+Shift+P', action: () => openPalette('>') },
-            { label: 'Page d’accueil', action: () => { state.activeTabId = null; renderTabs(); showStage('welcome'); } },
-            { sep: true },
-            { label: 'Thème sombre', action: () => applyTheme('Dark') },
-            { label: 'Thème clair', action: () => applyTheme('Light') },
-            { sep: true },
-            { label: 'Barre latérale', shortcut: 'Ctrl+B', action: () => setSidebarVisible(!state.sidebarVisible) },
-            { label: 'Panneau inférieur', shortcut: 'Ctrl+J', action: () => setPanelVisible(!state.panelVisible) },
-            { label: 'Terminal intégré', action: () => activateBottomTab('terminal') },
-            { label: 'Problèmes (diagnostics)', action: () => activateBottomTab('problems') },
-            { sep: true },
-            { label: 'Paramètres…', shortcut: 'Ctrl+,', action: openSettingsModal },
-            { label: 'Augmenter la taille du texte', action: () => adjustFontSize(1) },
-            { label: 'Réduire la taille du texte', action: () => adjustFontSize(-1) },
-            { label: 'Retour à la ligne', shortcut: 'Alt+Z', action: () => { state.wordWrap = !state.wordWrap; monacoEditor?.updateOptions({ wordWrap: state.wordWrap ? 'on' : 'off' }); } }
-          ],
-          run: [
-            { label: 'Exécuter le fichier actif', shortcut: 'F5', action: () => runActiveFile(false) },
-            { label: 'Compiler le projet', shortcut: 'Ctrl+Shift+B', action: () => runActiveFile(true) },
-            { label: 'Analyser le code (Roslyn)', action: analyzeActiveCode },
-            { label: 'Lancer les tests du projet', action: runWorkspaceTests },
-            { label: 'Aperçu HTML / CSS / Markdown', action: openPreview },
-            { sep: true },
-            { label: 'Ajouter/retirer point d’arrêt', shortcut: 'F9', action: () => { if (monacoEditor?.getPosition()) toggleBreakpointAtLine(monacoEditor.getPosition().lineNumber); } },
-            { label: 'Démarrer le débogage (vsdbg)', action: startDebuggingSession },
-            { label: 'Arrêter l’exécution', action: () => invoke('run/stop') },
-            { label: 'Envoyer une saisie (stdin)…', action: async () => { const text = prompt('Saisie à envoyer au programme :'); if (text !== null) await invoke('run/sendInput', { text }); } }
-          ],
-          git: [
-            { label: 'Actualiser l’état', action: refreshGit },
-            { label: 'Afficher le diff complet', action: async () => { const d = await invoke('git/diffAll', { staged: false }); activateBottomTab('output'); document.getElementById('output-log').textContent = d.diff || 'Aucune différence.'; } },
-            { label: 'Afficher l’historique', action: showGitHistory },
-            { sep: true },
-            { label: 'Récupérer (fetch)', action: async () => { await invoke('git/fetch'); refreshGit(); } },
-            { label: 'Tirer (pull)', action: async () => { await invoke('git/pull'); refreshGit(); } },
-            { label: 'Envoyer (push)', action: async () => { await invoke('git/push'); refreshGit(); } },
-            { label: 'Mettre de côté (stash)', action: async () => { await invoke('git/stash'); refreshGit(); } },
-            { label: 'Restaurer le stash', action: async () => { await invoke('git/stashPop'); refreshGit(); } },
-            { sep: true },
-            { label: 'Créer une branche…', action: async () => { const name = prompt('Nom de la nouvelle branche :'); if (name) { await invoke('git/createBranch', { name }); refreshGit(); } } },
-            { label: 'Fusionner une branche…', action: async () => { const branch = prompt('Branche à fusionner dans la branche courante :'); if (branch) { await invoke('git/merge', { branch }); refreshGit(); } } },
-            { label: 'Rebaser sur une branche…', action: async () => { const branch = prompt('Branche de référence :'); if (branch) { await invoke('git/rebase', { branch }); refreshGit(); } } },
-            { label: 'Connecter GitHub…', action: () => invoke('github/login') }
-          ],
-          ai: [
-            { label: 'Ouvrir l’assistant IA', shortcut: 'Ctrl+Alt+I', action: () => activateActivity('ai') },
-            { label: 'Configurer Gemini / Groq / Ollama…', action: openAiConfigModal },
-            { sep: true },
-            { label: 'Agent : proposer une modification', action: () => { activateActivity('ai'); document.getElementById('ai-mode-agent').click(); } },
-            { label: 'Agent : annuler la dernière modification', action: () => invoke('ai/restorePlan') }
-          ],
-          extensions: [
-            { label: 'Afficher les extensions', action: () => activateActivity('extensions') },
-            { label: 'Ouvrir le dossier des extensions', action: () => invoke('extensions/openFolder') }
-          ],
-          pedagogy: [
-            { label: state.learningMode ? '✓ Mode Apprentissage actif' : 'Activer le Mode Apprentissage', action: toggleLearningMode },
-            { label: state.examMode ? '✓ Mode Examen actif' : 'Activer le Mode Examen', action: toggleExamMode },
-            { label: 'Consulter les indices d’erreurs', action: () => activateBottomTab('hints') }
-          ],
-          help: [
-            { label: 'Page d’accueil', action: () => { state.activeTabId = null; renderTabs(); showStage('welcome'); } },
-            { label: 'Registre des outils installés…', action: showInstalledTools },
-            { label: 'À propos de KEYCE CODE', action: () => alert('KEYCE CODE v1.0.0\nÉditeur pédagogique .NET 10 + WebView2 + Monaco Editor') }
+      showContextMenu(anchor, status.error
+        ? [{ label: 'Erreur GitHub : afficher le détail', action: () => {
+            appendLog('output-log', `[GitHub] ${status.error}\n`);
+            activateBottomTab('output');
+          } }]
+        : acc
+        ? [
+            { label: `Connecté : ${acc}`, action: () => {} },
+            { label: 'Ajouter un compte GitHub…', action: () => connectGitHub(true) },
+            { label: 'Se déconnecter de GitHub', action: async () => {
+              const result = await invoke('github/logout', { login: acc });
+              state.gitHubAccounts = result.accounts || [];
+            } }
           ]
-        };
-        showContextMenu(btn, map[m] || []);
-      };
-    });
+        : [{ label: status.available ? 'Se connecter à GitHub…' : 'Git Credential Manager indisponible', action: connectGitHub }]);
+    };
 
     document.getElementById('palette-input').addEventListener('input', (e) => renderPaletteItems(e.target.value));
     document.getElementById('palette-input').addEventListener('keydown', (e) => {

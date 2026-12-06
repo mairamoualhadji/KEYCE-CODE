@@ -7,6 +7,33 @@ namespace KeyceCode.Tests;
 public sealed class SettingsServiceTests
 {
     [Fact]
+    public void Load_MigratesOldQwenDefaultAndNormalizesProviderPreference()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "KeyceCodeSettings", Guid.NewGuid().ToString("N"), "settings.json");
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new AppSettings
+            {
+                OllamaModel = "qwen2.5:7b",
+                GeminiModel = "gemini-3.5-flash",
+                AiProviderPreference = "ollama"
+            }));
+
+            var settings = new SettingsService(path).Load();
+
+            Assert.Equal("qwen2.5:3b", settings.OllamaModel);
+            Assert.Equal("gemini-3.5-flash-lite", settings.GeminiModel);
+            Assert.Equal("Ollama", settings.AiProviderPreference);
+        }
+        finally
+        {
+            var directory = Path.GetDirectoryName(path);
+            if (directory is not null && Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void SaveThenLoad_PreservesUserSettings()
     {
         var path = Path.Combine(Path.GetTempPath(), "KeyceCodeSettings", Guid.NewGuid().ToString("N"), "settings.json");
@@ -63,7 +90,7 @@ public sealed class SettingsServiceTests
             Assert.Equal(4, settings.TabSize);
             Assert.Equal("http://server", settings.OllamaEndpoint);
             Assert.Equal("model", settings.OllamaModel);
-            Assert.Equal("gemini-2.5-flash", settings.GeminiModel);
+            Assert.Equal("gemini-3.5-flash-lite", settings.GeminiModel);
             Assert.Equal("llama-3.1-8b-instant", settings.GroqModel);
             Assert.False(settings.LearningMode);
         }

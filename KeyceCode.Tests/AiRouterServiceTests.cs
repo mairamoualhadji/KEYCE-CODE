@@ -37,6 +37,35 @@ public sealed class AiRouterServiceTests
     }
 
     [Fact]
+    public async Task FailureExplainsProviderErrorWithoutLeakingItsKey()
+    {
+        var router = new AiRouterService([(
+            new AiProviderConfiguration("Gemini-1", "https://example.invalid", "model", "PRIVATE_KEY"),
+            new ErrorProvider("Gemini-1", "HTTP 400 invalid model PRIVATE_KEY"))], TimeSpan.Zero);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => router.ChatAsync([("user", "x")]));
+
+        Assert.Contains("HTTP 400 invalid model [clé masquée]", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("PRIVATE_KEY", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task FailureIncludesInnerTlsCauseWithoutLeakingItsKey()
+    {
+        var tlsError = new HttpRequestException(
+            "The SSL connection could not be established, see inner exception.",
+            new System.Security.Authentication.AuthenticationException("The remote certificate is invalid: UntrustedRoot."));
+        var router = new AiRouterService([(
+            new AiProviderConfiguration("Gemini-1", "https://example.invalid", "model", "PRIVATE_KEY"),
+            new ThrowingProvider("Gemini-1", tlsError))], TimeSpan.Zero);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => router.ChatAsync([("user", "x")]));
+
+        Assert.Contains("UntrustedRoot", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("PRIVATE_KEY", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task OpenAiCompatibleAdapterSendsBearerAndReadsChoice()
     {
         HttpRequestMessage? captured = null;
@@ -103,5 +132,19 @@ public sealed class AiRouterServiceTests
             if (fail) throw new InvalidOperationException("simulated failure");
             return Task.FromResult("réponse de test");
         }
+    }
+
+    private sealed class ErrorProvider(string name, string error) : IAiChatProvider
+    {
+        public string Name { get; } = name;
+        public Task<string> ChatAsync(string model, IReadOnlyList<(string Role, string Content)> messages, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException(error);
+    }
+
+    private sealed class ThrowingProvider(string name, Exception error) : IAiChatProvider
+    {
+        public string Name { get; } = name;
+        public Task<string> ChatAsync(string model, IReadOnlyList<(string Role, string Content)> messages, CancellationToken cancellationToken = default)
+            => throw error;
     }
 }

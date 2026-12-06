@@ -33,7 +33,13 @@ public sealed class OpenAiCompatibleChatProvider : IAiChatProvider
         using var response = await httpClient.SendAsync(request, cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"{Name} a répondu {(int)response.StatusCode}.");
+        {
+            var details = body.Replace(apiKey, "[clé masquée]", StringComparison.Ordinal);
+            if (details.Length > 400) details = details[..400] + "…";
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(details)
+                ? $"{Name} a répondu HTTP {(int)response.StatusCode}."
+                : $"{Name} a répondu HTTP {(int)response.StatusCode} : {details}");
+        }
 
         var result = JsonSerializer.Deserialize<ChatResponse>(body);
         var content = result?.Choices?.FirstOrDefault()?.Message?.Content;

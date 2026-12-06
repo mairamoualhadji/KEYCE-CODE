@@ -198,4 +198,38 @@ public sealed class CompilerServiceTests
             directory.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public async Task ResolveRunnableProject_PrefersDesktopAppAndSkipsExecutableTestProjects()
+    {
+        var directory = Directory.CreateTempSubdirectory("KeyceCodeStartupProject");
+        try
+        {
+            var tests = Path.Combine(directory.FullName, "SafelyAI.AI.Tests");
+            var desktop = Path.Combine(directory.FullName, "SafelyAI.Desktop");
+            Directory.CreateDirectory(tests);
+            Directory.CreateDirectory(desktop);
+            await File.WriteAllTextAsync(Path.Combine(tests, "SafelyAI.AI.Tests.csproj"), """
+                <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>
+                """);
+            await File.WriteAllTextAsync(Path.Combine(desktop, "SafelyAI.Desktop.csproj"), """
+                <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>
+                """);
+            var solution = Path.Combine(directory.FullName, "SafelyAI.slnx");
+            await File.WriteAllTextAsync(solution, """
+                <Solution>
+                  <Project Path="SafelyAI.AI.Tests\SafelyAI.AI.Tests.csproj" />
+                  <Project Path="SafelyAI.Desktop\SafelyAI.Desktop.csproj" />
+                </Solution>
+                """);
+
+            var result = new CompilerService().ResolveRunnableProject(solution);
+
+            Assert.Equal(Path.Combine(desktop, "SafelyAI.Desktop.csproj"), result);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
 }

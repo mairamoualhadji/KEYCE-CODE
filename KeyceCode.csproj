@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -82,12 +82,14 @@
     <Compile Include="Services\DebuggerService.cs" />
     <Compile Include="Services\DiagnosticLocationService.cs" />
     <Compile Include="Services\DocumentPersistenceService.cs" />
+    <Compile Include="Services\DpapiSecretStore.cs" />
     <Compile Include="Services\ExamPolicyService.cs" />
     <Compile Include="Services\ExtensionContracts.cs" />
     <Compile Include="Services\ExtensionContributionRegistry.cs" />
     <Compile Include="Services\ExtensionPackageService.cs" />
     <Compile Include="Services\ExtensionProcessSupervisor.cs" />
     <Compile Include="Services\ExtensionService.cs" />
+    <Compile Include="Services\FallbackSecretStore.cs" />
     <Compile Include="Services\FileService.cs" />
     <Compile Include="Services\FormatService.cs" />
     <Compile Include="Services\GitHubAccountService.cs" />

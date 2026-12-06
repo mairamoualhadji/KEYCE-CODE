@@ -73,8 +73,20 @@ public sealed class SettingsService
         settings.OllamaEndpoint = string.IsNullOrWhiteSpace(settings.OllamaEndpoint)
             ? "http://localhost:11434"
             : settings.OllamaEndpoint.Trim().TrimEnd('/');
-        settings.OllamaModel = string.IsNullOrWhiteSpace(settings.OllamaModel) ? "qwen2.5:7b" : settings.OllamaModel.Trim();
-        settings.GeminiModel = string.IsNullOrWhiteSpace(settings.GeminiModel) ? "gemini-2.5-flash" : settings.GeminiModel.Trim();
+        settings.OllamaModel = string.IsNullOrWhiteSpace(settings.OllamaModel) ||
+            string.Equals(settings.OllamaModel.Trim(), "qwen2.5:7b", StringComparison.OrdinalIgnoreCase)
+            ? "qwen2.5:3b"
+            : settings.OllamaModel.Trim();
+        settings.AiProviderPreference = settings.AiProviderPreference?.Trim().ToLowerInvariant() switch
+        {
+            "ollama" => "Ollama",
+            "cloud" => "Cloud",
+            _ => "Auto"
+        };
+        settings.GeminiModel = string.IsNullOrWhiteSpace(settings.GeminiModel) ||
+            string.Equals(settings.GeminiModel.Trim(), "gemini-3.5-flash", StringComparison.OrdinalIgnoreCase)
+            ? "gemini-3.5-flash-lite"
+            : settings.GeminiModel.Trim();
         settings.GroqModel = string.IsNullOrWhiteSpace(settings.GroqModel) ? "llama-3.1-8b-instant" : settings.GroqModel.Trim();
         settings.DebuggerPath = string.IsNullOrWhiteSpace(settings.DebuggerPath)
             ? null

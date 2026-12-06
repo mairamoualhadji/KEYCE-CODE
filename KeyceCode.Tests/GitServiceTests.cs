@@ -25,6 +25,25 @@ public sealed class GitServiceTests
         Assert.Contains(branches, branch => branch.IsCurrent && branch.Name == status.Branch);
     }
 
+    [Fact]
+    public void Constructor_UsesTheOnlyNestedGitRepository()
+    {
+        var workspace = Directory.CreateTempSubdirectory("KeyceCodeGitWorkspace");
+        try
+        {
+            var repository = Path.Combine(workspace.FullName, "KeyceCode-interface");
+            Directory.CreateDirectory(Path.Combine(repository, ".git"));
+
+            var service = new GitService(workspace.FullName);
+
+            Assert.Equal(repository, service.WorkingDirectory);
+        }
+        finally
+        {
+            workspace.Delete(recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("feature//editor")]
     [InlineData("feature/editor..test")]

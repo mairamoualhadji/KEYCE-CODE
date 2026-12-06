@@ -81,6 +81,8 @@ html, body {
 
 /* ==================== TITLE BAR (35px) ==================== */
 .titlebar {
+  position: relative;
+  z-index: 110;
   height: 35px;
   min-height: 35px;
   background: var(--bg-titlebar);
@@ -112,6 +114,7 @@ html, body {
   border-radius: 3px;
   object-fit: cover;
 }
+
 
 .menubar {
   display: flex;
@@ -510,6 +513,11 @@ html, body {
 .ai-msg.user { background: rgba(0, 120, 212, 0.2); align-self: flex-end; max-width: 92%; }
 .ai-msg.assistant { background: var(--bg-input); border: 1px solid var(--border-subtle); }
 .ai-msg.error { background: rgba(241, 76, 76, 0.15); border: 1px solid var(--danger); color: #ffb4b4; }
+.git-commit-status { min-height: 0; margin-top: 6px; font-size: 12px; line-height: 1.4; }
+.git-commit-status:not(:empty) { min-height: 16px; }
+.git-commit-status.error { color: var(--danger); }
+.git-commit-status.success { color: var(--success); }
+.ai-plan-preview { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.45 var(--font-mono); padding: 8px; margin: 8px 0; border: 1px solid var(--border-subtle); border-radius: 4px; background: var(--bg-editor); }
 .ai-meta { font-size: 10.5px; color: var(--text-muted); margin-bottom: 4px; }
 
 /* ==================== CENTER COLUMN (EDITOR + PANEL) ==================== */
@@ -830,6 +838,16 @@ html, body {
   background: var(--bg-editor);
 }
 
+#terminal-working-directory {
+  max-width: 42%;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .terminal-prompt-bar input {
   flex: 1;
   background: transparent;
@@ -949,6 +967,12 @@ html, body {
 .context-menu.visible { display: block; }
 
 .context-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font-family: var(--font-ui);
   padding: 5px 14px;
   display: flex;
   align-items: center;

@@ -25,11 +25,26 @@ public sealed partial class CompilerService
 
     public string? ResolveRunnableProject(string path)
     {
+        if (Directory.Exists(path))
+        {
+            var directory = Path.GetFullPath(path);
+            var solution = Directory.EnumerateFiles(directory, "*.slnx", SearchOption.TopDirectoryOnly).FirstOrDefault()
+                ?? Directory.EnumerateFiles(directory, "*.sln", SearchOption.TopDirectoryOnly).FirstOrDefault();
+            if (solution is not null) return FindProjectNearSolution(solution);
+
+            return SelectStartupProject(Directory.EnumerateFiles(directory, "*.csproj", SearchOption.AllDirectories)
+                .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
+                    && !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+                , solutionName: null);
+        }
+
         var target = Resolve(path);
         if (target.File.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) ||
             target.File.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase))
             return FindProjectNearSolution(target.File);
-        return target.File.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) ? target.File : null;
+        return target.File.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) && IsExecutableProject(target.File) && !IsTestProject(target.File)
+            ? target.File
+            : null;
     }
 
     /// <summary>Compile le projet (dotnet build) et renvoie les erreurs/avertissements trouvés.</summary>
@@ -46,13 +61,18 @@ public sealed partial class CompilerService
     {
         var target = Resolve(path);
 
-        if (target.File.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) ||
+        if (Directory.Exists(path) || target.File.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) ||
             target.File.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase))
         {
-            var project = FindProjectNearSolution(target.File);
+            var project = ResolveRunnableProject(path);
             if (project is null)
-                throw new InvalidOperationException("Impossible de trouver un projet .csproj dans la solution.");
+                throw new InvalidOperationException("Aucune application de démarrage n’a été trouvée dans la solution. Les projets de test doivent être lancés avec la commande de tests.");
             target = new Target(project, Path.GetDirectoryName(project)!, false);
+        }
+        else if (!target.IsSingleFile && target.File.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) &&
+                 (!IsExecutableProject(target.File) || IsTestProject(target.File)))
+        {
+            throw new InvalidOperationException("Ce projet est une bibliothèque et ne peut pas être exécuté directement. Ouvrez la solution contenant son application de démarrage.");
         }
 
         string args = target.IsSingleFile
@@ -123,10 +143,13 @@ public sealed partial class CompilerService
             if (solution is not null)
                 return new Target(solution, path, false);
 
-            string? project =
-                Directory.EnumerateFiles(path, "*.csproj", SearchOption.TopDirectoryOnly).FirstOrDefault()
-                ?? Directory.EnumerateFiles(path, "*.csproj", SearchOption.AllDirectories)
-                    .FirstOrDefault(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}"));
+            var projects = Directory.EnumerateFiles(path, "*.csproj", SearchOption.AllDirectories)
+                .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
+                    && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            string? project = projects.FirstOrDefault(f => Path.GetDirectoryName(f) == path)
+                ?? projects.FirstOrDefault(IsExecutableProject)
+                ?? projects.FirstOrDefault();
 
             if (project is null)
                 throw new FileNotFoundException("Aucun fichier .csproj trouvé dans ce dossier.");
@@ -151,14 +174,74 @@ public sealed partial class CompilerService
                 !file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) &&
                 !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
             .ToArray();
-        return projects.FirstOrDefault(IsExecutableProject) ?? projects.FirstOrDefault();
+        var solutionName = Path.GetFileNameWithoutExtension(solutionPath);
+        return SelectStartupProject(projects, solutionName);
+    }
+
+    private static string? SelectStartupProject(IEnumerable<string> projects, string? solutionName)
+    {
+        return projects
+            .Where(IsExecutableProject)
+            .Where(project => !IsTestProject(project))
+            .OrderByDescending(project => StartupProjectPriority(project, solutionName))
+            .FirstOrDefault();
+    }
+
+    private static int StartupProjectPriority(string projectPath, string? solutionName)
+    {
+        var name = Path.GetFileNameWithoutExtension(projectPath);
+        var score = 0;
+        if (!string.IsNullOrWhiteSpace(solutionName) && string.Equals(name, solutionName, StringComparison.OrdinalIgnoreCase)) score += 1_000;
+
+        try
+        {
+            var document = XDocument.Load(projectPath);
+            var sdk = document.Root?.Attribute("Sdk")?.Value ?? string.Empty;
+            if (sdk.Contains(".Web", StringComparison.OrdinalIgnoreCase) || sdk.Contains("BlazorWebAssembly", StringComparison.OrdinalIgnoreCase)) score += 500;
+            var outputType = document.Descendants()
+                .FirstOrDefault(element => element.Name.LocalName.Equals("OutputType", StringComparison.OrdinalIgnoreCase))?.Value.Trim();
+            if (string.Equals(outputType, "WinExe", StringComparison.OrdinalIgnoreCase)) score += 300;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException) { }
+
+        if (name.EndsWith(".Desktop", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".App", StringComparison.OrdinalIgnoreCase)) score += 200;
+        else if (name.EndsWith(".Web", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".Server", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".Console", StringComparison.OrdinalIgnoreCase)) score += 150;
+        return score;
+    }
+
+    private static bool IsTestProject(string projectPath)
+    {
+        var name = Path.GetFileNameWithoutExtension(projectPath);
+        if (name.Split('.', StringSplitOptions.RemoveEmptyEntries).Any(part =>
+                part.Equals("Test", StringComparison.OrdinalIgnoreCase) || part.Equals("Tests", StringComparison.OrdinalIgnoreCase)))
+            return true;
+
+        try
+        {
+            var document = XDocument.Load(projectPath);
+            if (document.Descendants().Any(element => element.Name.LocalName.Equals("IsTestProject", StringComparison.OrdinalIgnoreCase) &&
+                    bool.TryParse(element.Value.Trim(), out var value) && value)) return true;
+            return document.Descendants().Any(element => element.Name.LocalName.Equals("PackageReference", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(element.Attribute("Include")?.Value, "Microsoft.NET.Test.Sdk", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException)
+        {
+            return false;
+        }
     }
 
     private static bool IsExecutableProject(string projectPath)
     {
         try
         {
-            var outputType = XDocument.Load(projectPath)
+            var document = XDocument.Load(projectPath);
+            var projectElement = document.Root;
+            var sdk = projectElement?.Attribute("Sdk")?.Value ?? string.Empty;
+            if (sdk.Contains(".Web", StringComparison.OrdinalIgnoreCase) ||
+                sdk.Contains("BlazorWebAssembly", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            var outputType = document
                 .Descendants()
                 .FirstOrDefault(element => element.Name.LocalName.Equals("OutputType", StringComparison.OrdinalIgnoreCase))
                 ?.Value.Trim();

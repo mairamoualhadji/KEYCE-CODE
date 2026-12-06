@@ -10,8 +10,9 @@ public sealed class AppSettings
     public int AutoSaveDelaySeconds { get; set; } = 60;
     public bool FormatOnSave { get; set; }
     public string OllamaEndpoint { get; set; } = "http://localhost:11434";
-    public string OllamaModel { get; set; } = "qwen2.5:7b";
-    public string GeminiModel { get; set; } = "gemini-2.5-flash";
+    public string OllamaModel { get; set; } = "qwen2.5:3b";
+    public string AiProviderPreference { get; set; } = "Auto";
+    public string GeminiModel { get; set; } = "gemini-3.5-flash-lite";
     public string GroqModel { get; set; } = "llama-3.1-8b-instant";
     public string? DebuggerPath { get; set; }
     public bool LearningMode { get; set; }

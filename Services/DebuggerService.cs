@@ -35,6 +35,7 @@ public sealed class DebuggerService : IAsyncDisposable
 
         var candidates = new[]
         {
+            PreferredAdapterPath,
             Environment.GetEnvironmentVariable("KEYCE_VSDBG_PATH"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".vsdbg", "vsdbg.exe"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet", "tools", "vsdbg.exe"),

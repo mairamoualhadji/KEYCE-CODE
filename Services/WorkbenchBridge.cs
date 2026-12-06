@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -28,7 +29,7 @@ public sealed class WorkbenchBridge : IDisposable
     private readonly ExamPolicyService examPolicyService = new();
     private readonly LearningHintService learningHintService = new();
     private readonly ExtensionService extensionService = new();
-    private readonly WindowsCredentialStore secretStore = new();
+    private readonly ISecretStore secretStore = new FallbackSecretStore(new WindowsCredentialStore(), new DpapiSecretStore());
     private readonly TerminalService terminalService = new();
     private readonly DebuggerService debuggerService = new();
     private readonly TestService testService = new();
@@ -282,15 +283,32 @@ public sealed class WorkbenchBridge : IDisposable
 
             case "github/status":
             {
-                var accounts = await gitHubAccountService.ListAccountsAsync();
                 var available = await gitHubAccountService.IsAvailableAsync();
-                return new { available, accounts = accounts.Select(a => a.Login).ToArray() };
+                IReadOnlyList<GitHubAccount> accounts = [];
+                string? error = null;
+                if (available)
+                {
+                    try { accounts = await gitHubAccountService.ListAccountsAsync(); }
+                    catch (InvalidOperationException ex) { error = ex.Message; }
+                }
+                return new { available, accounts = accounts.Select(a => a.Login).ToArray(), credentialStore = gitHubAccountService.CredentialStore, error };
             }
 
             case "github/login":
+            {
+                if (!await gitHubAccountService.IsAvailableAsync())
+                    throw new InvalidOperationException("Git Credential Manager est indisponible. Installez ou mettez à jour Git for Windows.");
                 await gitHubAccountService.LoginAsync();
-                var refreshed = await gitHubAccountService.ListAccountsAsync();
-                return new { accounts = refreshed.Select(a => a.Login).ToArray() };
+                try
+                {
+                    var refreshed = await gitHubAccountService.ListAccountsAsync();
+                    return new { accounts = refreshed.Select(a => a.Login).ToArray(), error = (string?)null };
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return new { accounts = Array.Empty<string>(), error = "Git Credential Manager n’a pas pu relire le compte après la connexion : " + ex.Message };
+                }
+            }
 
             case "github/logout":
             {
@@ -299,7 +317,8 @@ public sealed class WorkbenchBridge : IDisposable
                     await gitHubAccountService.LogoutAsync(login);
                 else
                     await gitHubAccountService.RevokeAllAsync();
-                return new { accounts = Array.Empty<string>() };
+                var remaining = await gitHubAccountService.ListAccountsAsync();
+                return new { accounts = remaining.Select(a => a.Login).ToArray() };
             }
 
             case "run/file":
@@ -311,6 +330,21 @@ public sealed class WorkbenchBridge : IDisposable
                     return new { success = res.Success, exitCode = res.ExitCode, diagnostics = res.Diagnostics };
                 }
                 return await RunLanguageAsync(path, compileOnly: false);
+            }
+
+            case "run/project":
+            {
+                var path = p["path"]?.GetValue<string>() ?? currentWorkspace
+                    ?? throw new InvalidOperationException("Ouvrez un dossier de projet avant de le lancer.");
+                var project = compilerService.ResolveRunnableProject(path)
+                    ?? throw new InvalidOperationException("Aucune application de démarrage trouvée. Les projets de test ne se lancent pas avec F5; utilisez la commande « Lancer les tests du projet ».");
+                var workingDirectory = currentWorkspace ?? (Directory.Exists(path)
+                    ? Path.GetFullPath(path)
+                    : Path.GetDirectoryName(Path.GetFullPath(path))!);
+                terminalService.SetWorkingDirectory(workingDirectory);
+                var command = $"dotnet run --project \"{project}\"";
+                var exitCode = await terminalService.ExecuteAsync(command);
+                return new { success = exitCode == 0, exitCode, project };
             }
 
             case "run/build":
@@ -613,7 +647,7 @@ public sealed class WorkbenchBridge : IDisposable
                 return new
                 {
                     count = changes.Count,
-                    changes = changes.Select(c => new { c.RelativePath, preview = c.Content.Length > 300 ? c.Content[..300] + "…" : c.Content }).ToArray()
+                    changes = changes.Select(c => new { c.RelativePath, preview = c.Content.Length > 3_000 ? c.Content[..3_000] + "\n… (aperçu tronqué)" : c.Content }).ToArray()
                 };
             }
 
@@ -641,6 +675,7 @@ public sealed class WorkbenchBridge : IDisposable
                 {
                     ollamaEndpoint = settings.OllamaEndpoint,
                     ollamaModel = settings.OllamaModel,
+                    aiProviderPreference = settings.AiProviderPreference,
                     geminiModel = settings.GeminiModel,
                     groqModel = settings.GroqModel,
                     hasGemini1 = !string.IsNullOrWhiteSpace(secretStore.Get(AiProviderFactory.GeminiKey1)),
@@ -654,9 +689,9 @@ public sealed class WorkbenchBridge : IDisposable
             {
                 if (p["ollamaEndpoint"] is not null) settings.OllamaEndpoint = p["ollamaEndpoint"]!.GetValue<string>();
                 if (p["ollamaModel"] is not null) settings.OllamaModel = p["ollamaModel"]!.GetValue<string>();
+                if (p["aiProviderPreference"] is not null) settings.AiProviderPreference = p["aiProviderPreference"]!.GetValue<string>();
                 if (p["geminiModel"] is not null) settings.GeminiModel = p["geminiModel"]!.GetValue<string>();
                 if (p["groqModel"] is not null) settings.GroqModel = p["groqModel"]!.GetValue<string>();
-                settingsService.Save(settings);
 
                 void SaveKey(string paramKey, string secretKey)
                 {
@@ -669,6 +704,7 @@ public sealed class WorkbenchBridge : IDisposable
                 SaveKey("geminiKey2", AiProviderFactory.GeminiKey2);
                 SaveKey("groqKey1", AiProviderFactory.GroqKey1);
                 SaveKey("groqKey2", AiProviderFactory.GroqKey2);
+                settingsService.Save(settings);
                 aiAgentService = null;
                 return new { saved = true };
             }
@@ -775,7 +811,7 @@ public sealed class WorkbenchBridge : IDisposable
         if (!string.IsNullOrWhiteSpace(settings.LastWorkspace) && Directory.Exists(settings.LastWorkspace))
         {
             currentWorkspace = settings.LastWorkspace;
-            gitService = new GitService(currentWorkspace);
+            gitService = new GitService(currentWorkspace, () => gitHubAccountService.CredentialStore);
             terminalService.SetWorkingDirectory(currentWorkspace);
         }
 
@@ -799,6 +835,7 @@ public sealed class WorkbenchBridge : IDisposable
                 showWelcomeOnStartup = settings.ShowWelcomeOnStartup,
                 ollamaModel = settings.OllamaModel,
                 ollamaEndpoint = settings.OllamaEndpoint,
+                aiProviderPreference = settings.AiProviderPreference,
                 workbenchSidebarVisible = settings.WorkbenchSidebarVisible,
                 workbenchPanelVisible = settings.WorkbenchPanelVisible,
                 activeActivity = settings.ActiveActivity
@@ -873,7 +910,7 @@ public sealed class WorkbenchBridge : IDisposable
             return null;
 
         currentWorkspace = Path.GetFullPath(folderPath);
-        gitService = new GitService(currentWorkspace);
+        gitService = new GitService(currentWorkspace, () => gitHubAccountService.CredentialStore);
         terminalService.SetWorkingDirectory(currentWorkspace);
 
         settings.LastWorkspace = currentWorkspace;
@@ -1001,6 +1038,17 @@ public sealed class WorkbenchBridge : IDisposable
             ("system", "Tu es l'assistant IA de KEYCE CODE, un éditeur de code pédagogique. Réponds en français de manière claire, concise et précise.")
         };
 
+        if (p["history"] is JsonArray history)
+        {
+            foreach (var entry in history.OfType<JsonObject>().TakeLast(20))
+            {
+                var role = entry["role"]?.GetValue<string>();
+                var content = entry["content"]?.GetValue<string>();
+                if (role is not ("user" or "assistant") || string.IsNullOrWhiteSpace(content)) continue;
+                messages.Add((role, content.Length > 8_000 ? content[..8_000] : content));
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(activeFile) && !string.IsNullOrWhiteSpace(activeContent))
         {
             var snippet = activeContent.Length > 4000 ? activeContent[..4000] : activeContent;
@@ -1011,9 +1059,36 @@ public sealed class WorkbenchBridge : IDisposable
             messages.Add(("user", prompt));
         }
 
-        var router = AiProviderFactory.Create(settings, secretStore);
-        var result = await router.ChatAsync(messages);
-        return new { provider = result.Provider, model = result.Model, content = result.Content };
+        AiRouterService? router = null;
+        string? cloudFailure = null;
+        if (settings.AiProviderPreference != "Ollama")
+        {
+            try { router = AiProviderFactory.Create(settings, secretStore); }
+            catch (Win32Exception ex) { cloudFailure = ex.Message; }
+        }
+
+        if (router?.ProviderNames.Count > 0)
+        {
+            try
+            {
+                var result = await router.ChatAsync(messages);
+                return new { provider = result.Provider, model = result.Model, content = result.Content };
+            }
+            catch (InvalidOperationException ex) { cloudFailure = ex.Message; }
+        }
+
+        if (settings.AiProviderPreference == "Cloud")
+            throw new InvalidOperationException(cloudFailure ?? "Aucune clé Gemini ou Groq n’est enregistrée. Ajoute une clé dans la configuration IA.");
+
+        try
+        {
+            var content = await new OllamaChatService().ChatAsync(settings.OllamaEndpoint, settings.OllamaModel, messages);
+            return new { provider = "Ollama local", model = settings.OllamaModel, content };
+        }
+        catch (Exception ex) when (cloudFailure is not null && ex is not OperationCanceledException)
+        {
+            throw new InvalidOperationException($"Les fournisseurs cloud ne sont pas disponibles ({cloudFailure}) et Ollama n’a pas répondu ({ex.Message}). Vérifie les clés dans la configuration IA ou le démarrage d’Ollama.", ex);
+        }
     }
 
     private Task<object[]> refreshTree_Internal()

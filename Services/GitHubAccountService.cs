@@ -10,9 +10,23 @@ namespace KeyceCode.Services;
 /// </summary>
 public sealed class GitHubAccountService
 {
+    private string? _credentialStore;
+
+    /// <summary>Magasin GCM choisi, null signifiant le magasin Windows par défaut.</summary>
+    public string? CredentialStore => _credentialStore;
+
     public async Task<IReadOnlyList<GitHubAccount>> ListAccountsAsync(CancellationToken cancellationToken = default)
     {
-        var result = await RunAsync(["credential-manager", "github", "list"], redirectOutput: true, cancellationToken);
+        var result = await RunAsync(["credential-manager", "github", "list"], redirectOutput: true, cancellationToken, _credentialStore);
+        if (result.ExitCode != 0 && _credentialStore is null && IsWindowsCredentialAccessDenied(result))
+        {
+            var fallback = await RunAsync(["credential-manager", "github", "list"], redirectOutput: true, cancellationToken, "dpapi");
+            if (fallback.ExitCode == 0)
+            {
+                _credentialStore = "dpapi";
+                result = fallback;
+            }
+        }
         if (result.ExitCode != 0)
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(result.Error) ? result.Output : result.Error);
         return ParseAccounts(result.Output);
@@ -21,7 +35,7 @@ public sealed class GitHubAccountService
     /// <summary>Lance l’interface officielle GCM pour ajouter un compte GitHub.</summary>
     public async Task LoginAsync(CancellationToken cancellationToken = default)
     {
-        var result = await RunAsync(["credential-manager", "github", "login"], redirectOutput: false, cancellationToken);
+        var result = await RunAsync(["credential-manager", "github", "login"], redirectOutput: false, cancellationToken, _credentialStore);
         if (result.ExitCode != 0)
             throw new InvalidOperationException("La connexion GitHub a été annulée ou a échoué.");
     }
@@ -30,7 +44,7 @@ public sealed class GitHubAccountService
     {
         if (string.IsNullOrWhiteSpace(login) || login.Any(char.IsWhiteSpace) || login.Contains('"'))
             throw new ArgumentException("Compte GitHub invalide.", nameof(login));
-        var result = await RunAsync(["credential-manager", "github", "logout", login.Trim()], redirectOutput: true, cancellationToken);
+        var result = await RunAsync(["credential-manager", "github", "logout", login.Trim()], redirectOutput: true, cancellationToken, _credentialStore);
         if (result.ExitCode != 0)
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(result.Error) ? result.Output : result.Error);
     }
@@ -49,8 +63,8 @@ public sealed class GitHubAccountService
     {
         try
         {
-            await ListAccountsAsync(cancellationToken);
-            return true;
+            var result = await RunAsync(["credential-manager", "--version"], redirectOutput: true, cancellationToken);
+            return result.ExitCode == 0;
         }
         catch (InvalidOperationException)
         {
@@ -74,7 +88,17 @@ public sealed class GitHubAccountService
         || value.Contains("ghp_", StringComparison.OrdinalIgnoreCase)
         || value.Contains("github_pat_", StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<CommandResult> RunAsync(IReadOnlyList<string> arguments, bool redirectOutput, CancellationToken cancellationToken)
+    private static bool IsWindowsCredentialAccessDenied(CommandResult result) =>
+        result.Error.Contains("0x5", StringComparison.OrdinalIgnoreCase)
+        || result.Output.Contains("0x5", StringComparison.OrdinalIgnoreCase)
+        || result.Error.Contains("access is denied", StringComparison.OrdinalIgnoreCase)
+        || result.Error.Contains("accès refusé", StringComparison.OrdinalIgnoreCase);
+
+    private static async Task<CommandResult> RunAsync(
+        IReadOnlyList<string> arguments,
+        bool redirectOutput,
+        CancellationToken cancellationToken,
+        string? credentialStore = null)
     {
         using var process = new Process
         {
@@ -87,6 +111,11 @@ public sealed class GitHubAccountService
                 RedirectStandardError = redirectOutput
             }
         };
+        process.StartInfo.Environment["PATH"] = ToolDetectionService.BuildEffectivePath();
+        if (!string.IsNullOrWhiteSpace(credentialStore))
+            process.StartInfo.Environment["GCM_CREDENTIAL_STORE"] = credentialStore;
+        if (!redirectOutput && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GCM_GITHUB_AUTHMODES")))
+            process.StartInfo.Environment["GCM_GITHUB_AUTHMODES"] = "browser,device";
         foreach (var argument in arguments) process.StartInfo.ArgumentList.Add(argument);
         try
         {

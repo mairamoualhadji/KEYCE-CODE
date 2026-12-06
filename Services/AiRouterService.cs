@@ -1,4 +1,5 @@
 using KeyceCode.Models;
+using System.Net.Http;
 
 namespace KeyceCode.Services;
 
@@ -30,14 +31,35 @@ public sealed class AiRouterService
                 return new AiProviderResult(configuration.Name, configuration.Model, content);
             }
             catch (OperationCanceledException) { throw; }
-            catch (Exception)
+            catch (Exception ex)
             {
                 cooldownUntil[configuration.Name] = DateTimeOffset.UtcNow.Add(cooldown);
-                failures.Add(configuration.Name);
+                var reason = DescribeFailure(ex);
+                if (!string.IsNullOrEmpty(configuration.ApiKey))
+                    reason = reason.Replace(configuration.ApiKey, "[clé masquée]", StringComparison.Ordinal);
+                if (reason.Length > 240) reason = reason[..240] + "…";
+                failures.Add($"{configuration.Name} : {reason}");
             }
         }
         throw new InvalidOperationException(failures.Count == 0
             ? "Aucun fournisseur IA n’est disponible."
-            : "Tous les fournisseurs IA configurés sont indisponibles : " + string.Join(", ", failures) + ".");
+            : "Les fournisseurs IA configurés ne répondent pas : " + string.Join(" ; ", failures) + ".");
+    }
+
+    private static string DescribeFailure(Exception exception)
+    {
+        var messages = new List<string>();
+        for (var current = exception; current is not null; current = current.InnerException!)
+        {
+            var message = current.Message?.Trim();
+            if (!string.IsNullOrWhiteSpace(message) && (messages.Count == 0 || !string.Equals(messages[^1], message, StringComparison.Ordinal)))
+                messages.Add(message);
+            if (current.InnerException is null) break;
+        }
+
+        if (exception is HttpRequestException requestException && requestException.StatusCode is not null)
+            messages.Add($"HTTP {(int)requestException.StatusCode.Value}");
+
+        return messages.Count == 0 ? "erreur inconnue" : string.Join(" — ", messages);
     }
 }

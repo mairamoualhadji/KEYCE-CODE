@@ -6,10 +6,40 @@ namespace KeyceCode.Services;
 public sealed class GitService
 {
     private readonly string workingDirectory;
+    private readonly Func<string?>? credentialStore;
 
-    public GitService(string workingDirectory) => this.workingDirectory = Path.GetFullPath(workingDirectory);
+    public GitService(string workingDirectory, Func<string?>? credentialStore = null)
+    {
+        this.workingDirectory = ResolveRepositoryDirectory(workingDirectory);
+        this.credentialStore = credentialStore;
+    }
 
     public string WorkingDirectory => workingDirectory;
+
+    private static string ResolveRepositoryDirectory(string path)
+    {
+        var fullPath = Path.GetFullPath(path);
+        if (HasGitMetadata(fullPath)) return fullPath;
+
+        // Workspace containers can hold the actual checkout one level below
+        // (for example Keyce_code/KeyceCode-interface). Use it only when the
+        // choice is unambiguous; do not guess between multiple repositories.
+        try
+        {
+            var nestedRepositories = Directory.EnumerateDirectories(fullPath)
+                .Where(directory => !Path.GetFileName(directory).StartsWith(".", StringComparison.Ordinal))
+                .Where(HasGitMetadata)
+                .Take(2)
+                .ToArray();
+            if (nestedRepositories.Length == 1) return Path.GetFullPath(nestedRepositories[0]);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+
+        return fullPath;
+    }
+
+    private static bool HasGitMetadata(string directory) =>
+        Directory.Exists(Path.Combine(directory, ".git")) || File.Exists(Path.Combine(directory, ".git"));
 
     public async Task<GitStatusSnapshot> GetStatusAsync(CancellationToken cancellationToken = default)
     {
@@ -153,6 +183,10 @@ public sealed class GitService
                 RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
             }
         };
+        process.StartInfo.Environment["PATH"] = ToolDetectionService.BuildEffectivePath();
+        var store = credentialStore?.Invoke();
+        if (!string.IsNullOrWhiteSpace(store))
+            process.StartInfo.Environment["GCM_CREDENTIAL_STORE"] = store;
         foreach (var arg in args) process.StartInfo.ArgumentList.Add(arg);
         if (!process.Start()) throw new InvalidOperationException("Impossible de démarrer Git.");
         var stdout = process.StandardOutput.ReadToEndAsync(ct);
